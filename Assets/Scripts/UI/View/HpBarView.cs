@@ -1,5 +1,5 @@
 using Logic.Interfaces.Unity;
-using Sirenix.OdinInspector;
+using Utilities;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -7,7 +7,7 @@ namespace UI.View
 {
     public class HpBarView : MonoBehaviour
     {
-        [SerializeField, Required]
+        [SerializeField, RequiredReference]
         private Image _value;
 
         protected IDamageable _target;

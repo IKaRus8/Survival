@@ -8,7 +8,7 @@ using DG.Tweening.Core;
 using DG.Tweening.Plugins.Options;
 using Logic.Interfaces.Unity.Enemy;
 using Logic.Services.Level.Attack;
-using Sirenix.OdinInspector;
+using Utilities;
 using UnityEngine;
 
 namespace Logic.Unity.Enemy
@@ -20,9 +20,9 @@ namespace Logic.Unity.Enemy
         private static readonly int _attack = Animator.StringToHash("attack");
         private static readonly int _die = Animator.StringToHash("die");
 
-        [SerializeField, Required]
+        [SerializeField, RequiredReference]
         private EnemyViewController _viewController;
-        [SerializeField, Required]
+        [SerializeField, RequiredReference]
         private Animator _animator;
         
         private CancellationTokenSource _attackCancellationTokenSource;
@@ -152,6 +152,7 @@ namespace Logic.Unity.Enemy
 
         private void OnDestroy()
         {
+            _currentRotationTween?.Kill();
             _attackCancellationTokenSource?.Cancel();
             _attackCancellationTokenSource?.Dispose();
         }

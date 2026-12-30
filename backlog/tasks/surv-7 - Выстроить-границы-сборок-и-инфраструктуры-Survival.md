@@ -4,6 +4,7 @@ title: Выстроить границы сборок и инфраструкт�
 status: ToDo
 assignee: []
 created_date: '2026-12-30T16:07:00Z'
+updated_date: '2026-12-30T19:48:00Z'
 labels: []
 dependencies:
   - SURV-6
@@ -11,7 +12,7 @@ references:
   - Assets/Scripts/Logic/Installers/ProjectContextInstaller.cs
   - Assets/Scripts/Logic/Installers/CommonLevelInstaller.cs
   - Assets/Scripts/Logic/Services/Input/MobileInput.cs
-  - Assets/Plugins/Thirdparty/Joystick Pack/Scripts/Base/Joystick.cs
+  - Assets/Scripts/UI/Input/FloatingJoystick.cs
 documentation:
   - docs/project-architecture.md
 priority: medium
@@ -22,7 +23,7 @@ ordinal: 7000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Сопоставь границы модулей с фактическими Unity-сборками до добавления asmdef. Явно определи направления ссылок, точки композиции Zenject и размещение инфраструктуры Unity, Addressables и ввода. В 490bd95 Joystick находится в Assets/Plugins без asmdef, поэтому MobileInput и CommonLevelInstaller зависят от типа в предварительной сборке Unity. Проверь доступность этой зависимости из целевых сборок и выбери место адаптера или другую совместимую границу. Сохрани GUID и пары ассетов с .meta.
+Сопоставь границы модулей с фактическими Unity-сборками до добавления asmdef. Явно определи направления ссылок, точки композиции Zenject и размещение инфраструктуры Unity, Addressables и ввода. CommonLevelInstaller находит UI.Input.FloatingJoystick в иерархии сцены и передаёт его в MobileInput. Проверь, что после разделения сборок этот путь остаётся доступен без циклической зависимости логики и UI. Определи границу адаптера ввода. Сохрани GUID и пары ассетов с .meta.
 
 ## Проверка
 

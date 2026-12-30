@@ -4,7 +4,7 @@ title: Проверить миграцию Survival целиком
 status: ToDo
 assignee: []
 created_date: '2026-12-30T16:07:00Z'
-updated_date: '2026-12-30T16:08:00Z'
+updated_date: '2026-12-30T19:48:00Z'
 labels: []
 dependencies:
   - SURV-8
@@ -26,7 +26,7 @@ ordinal: 9000
 
 ## Проверка
 
-В Unity 6000.0.37f1 прогони Play Mode с режимом Addressables из базовой проверки и выполни сборку для согласованной платформы. По каждому результату отдельно укажи Play Mode, компиляцию или чтение кода.
+В версии Unity из ProjectSettings/ProjectVersion.txt (на 4a395a7 это 6000.7.1f1) прогони Play Mode с режимом Addressables из базовой проверки и выполни сборку для согласованной платформы. По каждому результату отдельно укажи Play Mode, компиляцию или чтение кода.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
