@@ -37,7 +37,7 @@ ProjectVersion задаёт редактор, Package Manager разрешает
 - [x] P4 | Координатор принимает аудит и результат | Даны рекомендации по плагинам, указаны риски и расположение копии | docs/unity-67-plugins.md и CSV сверены, Unity67-Windows.log и Unity67-PlayerStart.log проверены.
 - [x] P5 | Архитектор и разработчики заменяют джойстик, убирают три пакета | Сцены и DI используют свой ввод, граф UPM пересчитан, DOTween сохранён | Unity67JoystickMigration.log, проверены ссылки и 55 удалённых GUID, граф 41/56, код прошёл независимое ревью.
 - [x] P6 | Ревьюер и QA сверяют изменения | Оба игровых пути, перемещение и сброс ввода, сборка Player проверены | Ревью закрыто локально. В Unity67-Stick-Survival3.log, Unity67-Stick-Defend3.log и Unity67-Stick-Device2.log суммарно 85 успешных шагов, в Unity67-Stick-Windows.log сборка успешна.
-- [x] P7 | Координатор публикует ветку и открывает PR | Проверены GitHub, адрес PR и состояние проверок | [PR #10](https://github.com/IKaRus8/Survival/pull/10) открыт в develop, на момент сверки 5dd5f38 конфликтов нет, автоматические проверки и ревью на GitHub не зарегистрированы.
+- [x] P7 | Координатор публикует ветку и открывает PR | Проверены GitHub, адрес PR и состояние проверок | [PR #10](https://github.com/IKaRus8/Survival/pull/10) открыт в develop, конфликтов нет. [Codex Review](https://github.com/IKaRus8/Survival/pull/10#issuecomment-8232082590) завершено на 5dd5f38 без замечаний. GitHub Actions не запускались.
 
 ## Решения
 
@@ -109,4 +109,4 @@ Windows x64 Player собран успешно, Logs/Unity67-Windows.log стр�
 
 ## Передача
 
-Открыт [PR #10](https://github.com/IKaRus8/Survival/pull/10) из codex/unity-67-upgrade в develop. Реализация и результаты проверок относятся к 5dd5f38, последующая запись в PLAN меняет только этот документ. Изменения владельца в исходной копии не затронуты. См. [аудит плагинов](../docs/unity-67-plugins.md). Слияние не запрошено.
+Открыт [PR #10](https://github.com/IKaRus8/Survival/pull/10) из codex/unity-67-upgrade в develop. Реализация и результаты проверок относятся к 5dd5f38, последующие записи в PLAN меняют только этот документ. Между 5dd5f38 и cda26f9 изменился только work/PLAN.md, база осталась 490bd95. Выводы ревью применимы к коду PR. Изменения владельца в исходной копии не затронуты. См. [аудит плагинов](../docs/unity-67-plugins.md). Слияние не запрошено.
