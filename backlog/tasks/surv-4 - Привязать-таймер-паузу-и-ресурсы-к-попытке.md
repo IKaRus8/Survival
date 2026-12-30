@@ -4,9 +4,11 @@ title: Привязать таймер, паузу и ресурсы к попы
 status: ToDo
 assignee: []
 created_date: '2026-12-30T16:07:00Z'
+updated_date: '2026-12-30T20:25:00Z'
 labels: []
 dependencies:
   - SURV-3
+  - SURV-10
 references:
   - Assets/Scripts/Logic/Services/TimerService.cs
   - Assets/Scripts/Logic/Services/Level/LevelTimer.cs

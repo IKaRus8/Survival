@@ -8,7 +8,9 @@
 
 Версия Editor закреплена в [ProjectVersion.txt](../ProjectSettings/ProjectVersion.txt). В ревизии `14861bb` после перехода на Unity `6000.7.1f1` было 44 прямых пакета и 60 записей в файле блокировки. Из графа удалён несовместимый `com.unity.modules.vr`, встроенный модуль `com.unity.modules.xr` сохранён.
 
-В текущем [манифесте](../Packages/manifest.json) 41 прямой пакет UPM, в `Assets` 15 управляемых DLL. Разрешённый граф содержит 56 записей в [файле блокировки](../Packages/packages-lock.json), включая транзитивные пакеты.
+На срезе `7a52a004` от 30 декабря 2026 года манифест содержал 41 прямой пакет UPM. В файле блокировки было 56 записей, включая транзитивные пакеты. В `Assets` было 15 управляемых DLL. [Ревизия Survival](https://github.com/IKaRus8/Survival/tree/7a52a0043a5371fd1dfd6f146232742d02076d53)
+
+После подключения IkarGamesCore `v2.0.0` манифест содержит 42 прямых пакета, а файл блокировки — 59 записей. В граф вошли прямой пакет `com.ikargames.core` и две транзитивные зависимости `com.neuecc.unirx` и `com.unity.nuget.newtonsoft-json`. [Манифест](../Packages/manifest.json) · [Файл блокировки](../Packages/packages-lock.json)
 
 ### Сетевые зависимости и локальный Defend
 

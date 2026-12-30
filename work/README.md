@@ -2,6 +2,7 @@
 
 ## Текущая работа
 
+- [CORE-1 · Подключение IkarGamesCore и задача перехода](PLAN.md)
 - [UNITY-67 · Unity 6.7.1 и аудит плагинов](PLAN-UNITY-67-upgrade.md)
 - [SURV-01 · Агентная система и аудит Survival](PLAN-SURV-01-audit.md)
 - [Аудит кода и Git на fd78af1](../docs/AUDIT.md)
