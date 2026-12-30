@@ -8,8 +8,7 @@ Material:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: PAMaskTint03
-  m_Shader: {fileID: -6465566751694194690, guid: 29193446d6a6e1f49bda1c6a5d3945cc,
-    type: 3}
+  m_Shader: {fileID: -6465566751694194690, guid: 29193446d6a6e1f49bda1c6a5d3945cc, type: 3}
   m_Parent: {fileID: 0}
   m_ModifiedSerializedProperties: 0
   m_ValidKeywords: []
@@ -113,6 +112,8 @@ Material:
     - _Color09Power: 6.7
     - _QueueControl: 0
     - _QueueOffset: 0
+    - _ScreenSpaceReflections: 1
+    - _ScreenSpaceReflectionsContributeTransparent: 1
     - __dirty: 1
     m_Colors:
     - Color_22DC93C2: {r: 0.32271942, g: 0, b: 0.764151, a: 1}
@@ -121,8 +122,7 @@ Material:
     - Color_B672769A: {r: 0.2618386, g: 0.13069598, b: 0.8396226, a: 0}
     - Color_C5D962E7: {r: 0.20637353, g: 0.11035956, b: 0.754717, a: 0}
     - Color_E64BA0E: {r: 0.38483876, g: 0, b: 0.8113208, a: 0}
-    - Color_df356a6b29d64aee805a61f7bcdc2368: {r: 47.937256, g: 47.937256, b: 47.937256,
-        a: 0}
+    - Color_df356a6b29d64aee805a61f7bcdc2368: {r: 47.937256, g: 47.937256, b: 47.937256, a: 0}
     - _Color01: {r: 0.3729707, g: 0.15806337, b: 0.9056604, a: 0}
     - _Color02: {r: 0.53992397, g: 0.132921, b: 0.9716981, a: 0}
     - _Color03: {r: 0.253366, g: 0.056737285, b: 0.7075472, a: 0}
@@ -148,4 +148,4 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d0353a89b1f911e48b9e16bdc9f2e058, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  version: 9
+  version: 11

@@ -30,7 +30,7 @@ namespace Logic.Installers
         public override void InstallBindings()
         {
             // Scene objects 
-            Container.Bind<Joystick>().FromComponentInHierarchy().AsSingle();
+            Container.Bind<UI.Input.FloatingJoystick>().FromComponentInHierarchy().AsSingle();
 
             // Services
             Container.BindInterfacesTo<MobileInput>().AsSingle();

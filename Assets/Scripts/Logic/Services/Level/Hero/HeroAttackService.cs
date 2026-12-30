@@ -17,6 +17,7 @@ namespace Logic.Services.Level.Hero
         private readonly IProjectileFabric _projectileFabric;
         private readonly IDisposable _heroDisposable;
         private CancellationTokenSource _cancellationTokenSource;
+        private bool _disposed;
 
         private Transform _shotPoint;
         private IHero _hero;
@@ -45,6 +46,9 @@ namespace Logic.Services.Level.Hero
 
         public void Resume()
         {
+            if (_disposed)
+                return;
+
             _cancellationTokenSource = new CancellationTokenSource();
 
             var token = _cancellationTokenSource.Token;
@@ -69,16 +73,21 @@ namespace Logic.Services.Level.Hero
 
         private async UniTaskVoid AttackProcess(CancellationToken cancellationToken)
         {
-            while (cancellationToken.IsCancellationRequested == false)
+            try
             {
-                if (!CanAttack())
+                while (!_disposed && !cancellationToken.IsCancellationRequested)
                 {
-                    await UniTask.Yield();
-                    
-                    continue;
-                }
+                    if (!CanAttack())
+                    {
+                        await UniTask.Yield();
+                        continue;
+                    }
 
-                await Attack();
+                    await Attack();
+                }
+            }
+            catch (OperationCanceledException exception) when (exception.CancellationToken.IsCancellationRequested)
+            {
             }
         }
 
@@ -88,7 +97,7 @@ namespace Logic.Services.Level.Hero
             
             await _hero.AttackPrepare();
 
-            if (_targetRx.Value == null
+            if (_disposed || _targetRx.Value == null
                 || _targetRx.Value != target)
             {
                 return;
@@ -114,8 +123,12 @@ namespace Logic.Services.Level.Hero
         
         public void Dispose()
         {
+            if (_disposed)
+                return;
+
+            _disposed = true;
             _heroDisposable?.Dispose();
-            _cancellationTokenSource?.Dispose();
+            Pause();
         }
     }
 }

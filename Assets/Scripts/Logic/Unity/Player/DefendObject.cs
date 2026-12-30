@@ -1,6 +1,6 @@
 using Cysharp.Threading.Tasks;
 using Logic.Interfaces.Unity.Player;
-using Sirenix.OdinInspector;
+using Utilities;
 using UnityEngine;
 
 namespace Logic.Unity.Player
@@ -10,7 +10,7 @@ namespace Logic.Unity.Player
         private static readonly int _die = Animator.StringToHash("die");
         private static readonly int _getHit = Animator.StringToHash("get_hit");
 
-        [SerializeField, Required]
+        [SerializeField, RequiredReference]
         private Animator _animator;
 
         private bool _isHit;

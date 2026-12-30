@@ -1,6 +1,6 @@
 using Cysharp.Threading.Tasks;
 using Data.Interfaces.Constants;
-using Sirenix.OdinInspector;
+using Utilities;
 using UnityEngine;
 using UnityEngine.AI;
 
@@ -8,7 +8,7 @@ namespace Logic.Unity.Enemy.EnemyVariants
 {
     public class EnemyNav : Enemy
     {
-        [SerializeField, Required]
+        [SerializeField, RequiredReference]
         private NavMeshAgent _agent;
         
         public override string Id => Constants.Enemy.Id.NavEnemy;

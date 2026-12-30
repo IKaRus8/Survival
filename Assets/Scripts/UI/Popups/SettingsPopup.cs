@@ -1,6 +1,6 @@
 using Cysharp.Threading.Tasks;
 using Logic.Interfaces.Services;
-using Sirenix.OdinInspector;
+using Utilities;
 using UI.Interfaces.Popups;
 using UnityEngine;
 using UnityEngine.UI;
@@ -10,10 +10,10 @@ namespace UI.Popups
 {
     public class SettingsPopup : PopupBase, ISettingsPopup
     {
-        [SerializeField, Required]
+        [SerializeField, RequiredReference]
         private Button _resumeButton;
         
-        [SerializeField, Required]
+        [SerializeField, RequiredReference]
         private Button _menuButton;
 
         private ISceneLoader _sceneLoader;

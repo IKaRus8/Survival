@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Threading;
 using Cysharp.Threading.Tasks;
 using Data.Interfaces.Constants;
 using Data.Interfaces.Models;
@@ -6,13 +7,12 @@ using Data.Interfaces.Models.Attack;
 using DG.Tweening;
 using Logic.Interfaces.Unity.Player;
 using Logic.Services.Level.Attack;
-using Sirenix.OdinInspector;
-using Unity.Netcode;
+using Utilities;
 using UnityEngine;
 
 namespace Logic.Unity.Player
 {
-    public class Hero : NetworkBehaviour, IHero
+    public class Hero : MonoBehaviour, IHero
     {
         private const float RotateDuration = 0.2f;
         
@@ -20,17 +20,18 @@ namespace Logic.Unity.Player
         private static readonly int _move = Animator.StringToHash("move");
         private static readonly int _die = Animator.StringToHash("die");
 
-        [SerializeField, Required]
+        [SerializeField, RequiredReference]
         private Transform _weaponShootPoint;
-        [SerializeField, Required]
+        [SerializeField, RequiredReference]
         private Animator _animator;
         
         private float _currentHealth;
         private Transform _transform;
         private AttackProcessView _attackProcessView;
         private Tween _currentRotationTween;
+        private CancellationToken _destroyCancellationToken;
 
-        public string Id => Constants.Hero.Id.SimpleHero;
+        public string Id => Model?.Id ?? Constants.Hero.Id.SimpleHero;
         public float Speed => Model.Speed;
         public float Health => _currentHealth;
         public Transform Transform => _transform;
@@ -43,6 +44,12 @@ namespace Logic.Unity.Player
         private void Awake()
         {
             _transform = transform;
+            _destroyCancellationToken = destroyCancellationToken;
+        }
+
+        private void OnDestroy()
+        {
+            _currentRotationTween?.Kill();
         }
 
         public void Initialize(IHeroModel model, IAttackModel attackModel)
@@ -95,16 +102,18 @@ namespace Logic.Unity.Player
 
         public virtual async UniTask AttackPrepare()
         {
+            _destroyCancellationToken.ThrowIfCancellationRequested();
             _animator.SetTrigger(_attack);
     
             // Задержка перед запуском снаряда
-            await UniTask.Delay(200);
+            await UniTask.Delay(200, cancellationToken: _destroyCancellationToken);
         }
 
         public virtual async UniTask Attack()
         {
             // Задержка для завершения атаки
-            await UniTask.Delay(HeroAttackModel.AttackDelay);
+            await UniTask.Delay(HeroAttackModel.AttackDelay, cancellationToken: _destroyCancellationToken);
+            _destroyCancellationToken.ThrowIfCancellationRequested();
             
             _animator.ResetTrigger(_attack);
         }
