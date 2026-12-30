@@ -47,13 +47,6 @@
       "source": "builtin",
       "dependencies": {}
     },
-    "com.unity.collab-proxy": {
-      "version": "2.15.0",
-      "depth": 0,
-      "source": "registry",
-      "dependencies": {},
-      "url": "https://packages.unity.com"
-    },
     "com.unity.collections": {
       "version": "6.7.0",
       "depth": 2,
@@ -63,24 +56,6 @@
         "com.unity.nuget.mono-cecil": "1.11.6",
         "com.unity.test-framework": "1.4.6",
         "com.unity.test-framework.performance": "3.2.0"
-      }
-    },
-    "com.unity.entities": {
-      "version": "6.7.0",
-      "depth": 0,
-      "source": "builtin",
-      "dependencies": {
-        "com.unity.nuget.mono-cecil": "1.11.6",
-        "com.unity.profiling.core": "1.0.3",
-        "com.unity.scriptablebuildpipeline": "1.23.1",
-        "com.unity.test-framework.performance": "3.2.0",
-        "com.unity.modules.assetbundle": "1.0.0",
-        "com.unity.modules.audio": "1.0.0",
-        "com.unity.modules.physics": "1.0.0",
-        "com.unity.modules.uielements": "1.0.0",
-        "com.unity.modules.unityanalytics": "1.0.0",
-        "com.unity.modules.unitywebrequest": "1.0.0",
-        "com.unity.modules.hierarchy": "1.0.0"
       }
     },
     "com.unity.ext.nunit": {
@@ -123,7 +98,7 @@
     },
     "com.unity.nuget.mono-cecil": {
       "version": "1.11.6",
-      "depth": 1,
+      "depth": 3,
       "source": "registry",
       "dependencies": {},
       "url": "https://packages.unity.com"
@@ -202,22 +177,11 @@
     },
     "com.unity.test-framework.performance": {
       "version": "6.7.0",
-      "depth": 1,
+      "depth": 3,
       "source": "builtin",
       "dependencies": {
         "com.unity.test-framework": "1.1.33",
         "com.unity.modules.jsonserialize": "1.0.0"
-      }
-    },
-    "com.unity.timeline": {
-      "version": "6.7.0",
-      "depth": 0,
-      "source": "builtin",
-      "dependencies": {
-        "com.unity.modules.director": "1.0.0",
-        "com.unity.modules.animation": "1.0.0",
-        "com.unity.modules.audio": "1.0.0",
-        "com.unity.modules.particlesystem": "1.0.0"
       }
     },
     "com.unity.ugui": {
@@ -282,15 +246,6 @@
       "dependencies": {
         "com.unity.modules.audio": "1.0.0",
         "com.unity.modules.animation": "1.0.0"
-      }
-    },
-    "com.unity.modules.hierarchy": {
-      "version": "1.0.0",
-      "depth": 1,
-      "source": "builtin",
-      "dependencies": {
-        "com.unity.modules.hierarchycore": "1.0.0",
-        "com.unity.modules.uielements": "1.0.0"
       }
     },
     "com.unity.modules.hierarchycore": {
