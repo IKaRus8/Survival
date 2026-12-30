@@ -2,7 +2,7 @@ using System.Threading;
 using Cysharp.Threading.Tasks;
 using DG.Tweening;
 using Logic.Interfaces.Unity.Enemy;
-using Sirenix.OdinInspector;
+using Utilities;
 using UnityEngine;
 
 namespace Logic.Unity.Enemy
@@ -11,7 +11,7 @@ namespace Logic.Unity.Enemy
     {
         private static readonly int _color05 = Shader.PropertyToID("Color_C5D962E7");
 
-        [SerializeField, Required]
+        [SerializeField, RequiredReference]
         private SkinnedMeshRenderer _meshRenderer;
 
         private Color _defaultColor;
