@@ -4,11 +4,12 @@ title: Перенести рабочий процесс WordArena и описа�
 status: Review
 assignee: []
 created_date: '2026-12-30T16:05:00Z'
-updated_date: '2026-12-30T16:15:00Z'
+updated_date: '2026-12-30T16:20:00Z'
 labels: []
 dependencies: []
 references:
   - .codex/validate_agent_system.py
+  - https://github.com/IKaRus8/Survival/pull/9
 documentation:
   - backlog/README.md
   - docs/project-architecture.md
