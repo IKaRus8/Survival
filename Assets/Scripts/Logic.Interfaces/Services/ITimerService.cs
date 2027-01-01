@@ -10,5 +10,8 @@ namespace Logic.Interfaces.Services
 
         TimerData StartTimer(string id, TimeSpan duration);
         TimerData GetTimer(string id);
+
+        /// <summary>Снимает с отсчёта переданный экземпляр таймера при освобождении его владельца.</summary>
+        void RemoveTimer(TimerData timer);
     }
 }

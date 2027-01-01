@@ -1,0 +1,399 @@
+#if UNITY_INCLUDE_TESTS
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using Data.Interfaces.Constants;
+using Features.Battle.Data.Models;
+using Features.Battle.Interfaces;
+using Features.Levels.Data.Models;
+using Logic.Interfaces.Services.Player;
+using Logic.Interfaces.Unity.Player;
+using Logic.RuntimeData;
+using Logic.Services.Level;
+using NUnit.Framework;
+using UI.Buttons;
+using UI.Popups;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+using UnityEngine.UI;
+using Zenject;
+
+public sealed class SurvivalBattlePlayModeTests
+{
+    private const string StartScenePath = "Assets/Scenes/StartScene.unity";
+    private const string RestoreStartSceneKey = "SurvivalBattlePlayModeTests.RestoreStartScene";
+    private const string PreviousStartSceneKey = "SurvivalBattlePlayModeTests.PreviousStartScene";
+    private const double DeathAnimationSeconds = 2.5;
+    private const double SampleWindowSeconds = 0.4;
+
+    [UnitySetUp]
+    public IEnumerator EnterFromStartScene()
+    {
+        Assert.That(EditorApplication.isPlaying, Is.False);
+        var start = AssetDatabase.LoadAssetAtPath<SceneAsset>(StartScenePath);
+        Assert.That(start, Is.Not.Null, StartScenePath);
+
+        // Переопределение стартовой сцены сохраняет открытые сцены и несохранённые правки в Edit Mode.
+        SessionState.SetString(PreviousStartSceneKey, AssetDatabase.GetAssetPath(EditorSceneManager.playModeStartScene) ?? "");
+        SessionState.SetBool(RestoreStartSceneKey, true);
+        EditorSceneManager.playModeStartScene = start;
+        bool reloadDomain = !EditorSettings.enterPlayModeOptionsEnabled ||
+                            (EditorSettings.enterPlayModeOptions & EnterPlayModeOptions.DisableDomainReload) == 0;
+        yield return new EnterPlayMode(reloadDomain);
+    }
+
+    [UnityTearDown]
+    public IEnumerator RestoreEditor()
+    {
+        if (!SessionState.GetBool(RestoreStartSceneKey, false))
+            yield break;
+
+        var path = SessionState.GetString(PreviousStartSceneKey, "");
+        EditorSceneManager.playModeStartScene = string.IsNullOrEmpty(path)
+            ? null
+            : AssetDatabase.LoadAssetAtPath<SceneAsset>(path);
+        SessionState.EraseString(PreviousStartSceneKey);
+        SessionState.EraseBool(RestoreStartSceneKey);
+        if (EditorApplication.isPlayingOrWillChangePlaymode)
+            yield return new ExitPlayMode();
+    }
+
+    [UnityTest]
+    public IEnumerator StartScene_SurvivalCommitsOneOutcomePerAttempt()
+    {
+        Assert.That(Application.isPlaying, Is.True);
+        var cases = new[]
+        {
+            (Trigger.Death, BattleOutcome.Defeat),
+            (Trigger.Timeout, BattleOutcome.Victory),
+            (Trigger.TimeoutThenDeath, BattleOutcome.Defeat),
+            (Trigger.DeathThenTimeout, BattleOutcome.Defeat),
+            (Trigger.DeathThenLateTimeout, BattleOutcome.Defeat),
+            (Trigger.Quit, BattleOutcome.Quit)
+        };
+        var runIds = new HashSet<Guid>();
+        var attempts = new List<Attempt>();
+        try
+        {
+            foreach (var (trigger, expected) in cases)
+            {
+                TestContext.Progress.WriteLine($"Survival {trigger}: вход в новую попытку из MenuScene");
+                yield return WaitUntil($"{trigger}: кнопка Play в MenuScene",
+                    () => SceneManager.GetActiveScene().name == Constants.Scenes.MenuScene &&
+                          Click(FindActive<PlayButton>()?.GetComponent<Button>()));
+
+                Attempt attempt = null;
+                yield return WaitUntil($"{trigger}: загружены Survival и герой", () =>
+                {
+                    var scene = SceneManager.GetActiveScene();
+                    var context = scene.name == Constants.Scenes.SurvivalLevelScene ? FindActive<SceneContext>() : null;
+                    var services = context?.Container;
+                    var holder = services?.TryResolve<IHeroHolder>();
+                    if (holder?.HeroRx.Value == null)
+                        return false;
+
+                    attempt = new Attempt(scene, services.Resolve<IBattleRun>(), holder,
+                        services.Resolve<LevelTimer>().Timer);
+                    attempts.Add(attempt);
+                    return true;
+                });
+
+                AssertFresh(attempt, runIds);
+                if (trigger == Trigger.Timeout)
+                {
+                    yield return RejectStaleTimer(attempts[0], attempt);
+                    for (var cycle = 1; cycle <= 2; cycle++)
+                        yield return ResumeFromSettings(attempt, cycle);
+                }
+
+                if (trigger == Trigger.Quit)
+                {
+                    yield return WaitUntil("Quit: открыть Settings", () => Click(FindActive<SettingsButton>()?.GetComponent<Button>()));
+                    yield return WaitUntil("Quit: нажать Back to menu",
+                        () => Click(FindButton(FindActive<SettingsPopup>(), "BackToMenuButton")));
+                    yield return WaitUntil("Quit: возврат в MenuScene без окна результата", () =>
+                    {
+                        Assert.That(ResultPopups(), Is.Empty, "При добровольном выходе появилось окно результата.");
+                        return SceneManager.GetActiveScene().name == Constants.Scenes.MenuScene;
+                    });
+                    AssertFinished(attempt, expected, trigger.ToString());
+                }
+                else
+                {
+                    var startedAt = Time.timeAsDouble;
+                    TriggerResult(attempt, trigger);
+                    if (expected == BattleOutcome.Defeat)
+                    {
+                        yield return WaitUntil($"{trigger}: исход зафиксирован до завершения анимации", () =>
+                        {
+                            Assert.That(ResultPopups(), Is.Empty);
+                            Assert.That(Time.timeAsDouble - startedAt, Is.LessThan(DeathAnimationSeconds));
+                            return attempt.Run.Result != null;
+                        });
+                        AssertFinished(attempt, expected, trigger.ToString());
+                    }
+
+                    if (trigger == Trigger.DeathThenLateTimeout)
+                        yield return ExpireDuringDeathAnimation(attempt, startedAt);
+
+                    GameEndedPopup popup = null;
+                    yield return WaitUntil($"{trigger}: окно результата", () =>
+                    {
+                        var popups = ResultPopups();
+                        if (popups.Length == 0)
+                            return false;
+
+                        var shownAt = Time.timeAsDouble - startedAt;
+                        Assert.That(popups, Has.Length.EqualTo(1), trigger.ToString());
+                        popup = popups[0];
+                        Assert.That(popup.gameObject.scene, Is.EqualTo(attempt.Scene));
+                        Assert.That(popup.Result, Is.EqualTo(attempt.Run.Result), trigger.ToString());
+                        AssertFinished(attempt, expected, trigger.ToString());
+                        if (expected == BattleOutcome.Defeat)
+                            Assert.That(shownAt, Is.GreaterThanOrEqualTo(DeathAnimationSeconds - 0.01),
+                                $"{trigger}: окно результата появилось до завершения анимации смерти.");
+                        TestContext.Progress.WriteLine($"Survival {trigger}: {expected}; первое окно через {shownAt:F3} игровых секунд");
+                        return true;
+                    });
+                    yield return ObserveFor($"{trigger}: единственное окно результата", () =>
+                    {
+                        Assert.That(AssertSinglePopup(attempt.Scene), Is.SameAs(popup));
+                        AssertFinished(attempt, expected, trigger.ToString());
+                    });
+
+                    yield return WaitUntil($"{trigger}: кнопка Menu в окне результата", () => Click(FindButton(popup, "MenuButton")));
+                    yield return WaitUntil($"{trigger}: возврат в MenuScene",
+                        () => SceneManager.GetActiveScene().name == Constants.Scenes.MenuScene);
+                    AssertFinished(attempt, expected, $"{trigger} после возврата в меню");
+                    Assert.That(ResultPopups(), Is.Empty, $"{trigger}: окно результата осталось после смены сцены.");
+                }
+
+                Assert.That(attempt.Scene.isLoaded, Is.False, $"{trigger}: предыдущая сцена Survival осталась загружена.");
+            }
+        }
+        finally
+        {
+            foreach (var attempt in attempts)
+                attempt.Dispose();
+        }
+    }
+
+    private static void AssertFresh(Attempt attempt, HashSet<Guid> seenRunIds)
+    {
+        LevelRunSpec spec = attempt.Run.Spec;
+        Assert.That(spec.RunId, Is.Not.EqualTo(Guid.Empty));
+        Assert.That(seenRunIds.Add(spec.RunId), Is.True, $"Идентификатор попытки {spec.RunId} использован повторно.");
+        Assert.That(spec.LevelKey, Is.EqualTo(Constants.Scenes.SurvivalLevelScene));
+        Assert.That(spec.DurationSeconds, Is.EqualTo(120));
+        Assert.That(attempt.Timer.Duration.TotalSeconds, Is.EqualTo(spec.DurationSeconds));
+        Assert.That(attempt.Timer.IsOverRx.Value, Is.False);
+        AssertActive(attempt);
+    }
+
+    private static void AssertActive(Attempt attempt)
+    {
+        Assert.That(attempt.Holder.HeroRx.Value, Is.Not.Null);
+        Assert.That(attempt.Holder.HeroRx.Value.IsDead, Is.False);
+        Assert.That(attempt.Run.Phase, Is.EqualTo(BattlePhase.Active));
+        Assert.That(attempt.Run.Result, Is.Null);
+        Assert.That(attempt.Events, Is.Empty);
+        Assert.That(ResultPopups(), Is.Empty);
+    }
+
+    private static IEnumerator RejectStaleTimer(Attempt previous, Attempt current)
+    {
+        Assert.That(previous.Timer, Is.Not.SameAs(current.Timer));
+        Assert.That(previous.Timer.IsOverRx.Value, Is.False, "Для проверки запоздалого сигнала нужен ещё не истёкший таймер попытки с поражением.");
+        Expire(previous.Timer);
+        yield return ObserveFor("Старый таймер: новая попытка остаётся активной", () =>
+        {
+            AssertFinished(previous, BattleOutcome.Defeat, "запоздалое истечение таймера предыдущей попытки");
+            AssertActive(current);
+        });
+        TestContext.Progress.WriteLine("Survival старый таймер сохранил поражение прошлой попытки и активную фазу новой");
+    }
+
+    private static IEnumerator ResumeFromSettings(Attempt attempt, int cycle)
+    {
+        var label = $"Settings → Resume, цикл {cycle}";
+        yield return WaitUntil($"{label} — открыть Settings", () => Click(FindActive<SettingsButton>()?.GetComponent<Button>()));
+        SettingsPopup popup = null;
+        yield return WaitUntil($"{label} — появление окна", () =>
+        {
+            popup = FindActive<SettingsPopup>();
+            return popup != null;
+        });
+        Assert.That(UnityEngine.Object.FindObjectsByType<SettingsPopup>().Count(window => window.isActiveAndEnabled),
+            Is.EqualTo(1), label);
+        AssertActive(attempt);
+
+        yield return WaitUntil($"{label} — нажать Resume", () => Click(FindButton(popup, "ResumeButton")));
+        yield return WaitUntil($"{label} — закрытие окна", () => popup == null);
+        yield return ObserveFor($"{label} — активная попытка после закрытия", () =>
+        {
+            Assert.That(UnityEngine.Object.FindObjectsByType<SettingsPopup>().Any(window => window.isActiveAndEnabled),
+                Is.False, label);
+            Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(attempt.Scene), label);
+            Assert.That(FindActive<SceneContext>()?.Container.Resolve<IBattleRun>(), Is.SameAs(attempt.Run), label);
+            Assert.That(attempt.Run.IsLeaving, Is.False, label);
+            AssertActive(attempt);
+        });
+        TestContext.Progress.WriteLine($"Survival {label} — продолжилась та же попытка");
+    }
+
+    private static IEnumerator ExpireDuringDeathAnimation(Attempt attempt, double startedAt)
+    {
+        var committed = attempt.Run.Result;
+        var earliestFrame = Time.frameCount + 2;
+        yield return WaitUntil("Позднее истечение: дождаться двух кадров после фиксации поражения",
+            () => Time.frameCount >= earliestFrame, 5);
+
+        Assert.That(Time.timeAsDouble - startedAt, Is.LessThan(DeathAnimationSeconds));
+        Assert.That(ResultPopups(), Is.Empty);
+        Assert.That(attempt.Timer.IsOverRx.Value, Is.False);
+        var timerFrame = Time.frameCount;
+        Expire(attempt.Timer);
+        Assert.That(attempt.Run.Result, Is.SameAs(committed));
+        AssertFinished(attempt, BattleOutcome.Defeat, "истечение во время анимации смерти");
+        TestContext.Progress.WriteLine($"Survival: таймер истёк в кадре {timerFrame} до появления окна поражения");
+    }
+
+    private static void TriggerResult(Attempt attempt, Trigger trigger)
+    {
+        int? timerFrame = null;
+        int? deathFrame = null;
+        if (trigger == Trigger.Timeout || trigger == Trigger.TimeoutThenDeath)
+        {
+            timerFrame = Time.frameCount;
+            Expire(attempt.Timer);
+        }
+
+        if (trigger != Trigger.Timeout)
+        {
+            IHero hero = attempt.Holder.HeroRx.Value;
+            Assert.That(hero, Is.Not.Null);
+            deathFrame = Time.frameCount;
+            hero.TakeDamage(hero.Health + 1f);
+            Assert.That(hero.IsDead, Is.True);
+        }
+
+        if (trigger == Trigger.DeathThenTimeout)
+        {
+            timerFrame = Time.frameCount;
+            Expire(attempt.Timer);
+        }
+
+        if (timerFrame.HasValue && deathFrame.HasValue)
+            Assert.That(deathFrame, Is.EqualTo(timerFrame), $"{trigger}: сигналы поступили в разных кадрах.");
+        TestContext.Progress.WriteLine($"Survival {trigger}: кадр таймера {timerFrame?.ToString() ?? "—"}, " +
+            $"кадр смертельного урона {deathFrame?.ToString() ?? "—"}");
+    }
+
+    private static void Expire(TimerData timer)
+    {
+        timer.SubtractDuration(timer.Duration);
+        timer.Tick();
+        Assert.That(timer.IsOverRx.Value, Is.True, "Таймер должен перейти в состояние истечения.");
+    }
+
+    private static void AssertFinished(Attempt attempt, BattleOutcome expected, string scenario)
+    {
+        Assert.That(attempt.Run.Phase, Is.EqualTo(BattlePhase.Finished), scenario);
+        Assert.That(attempt.Run.Result, Is.Not.Null, scenario);
+        Assert.That(attempt.Run.Result.RunId, Is.EqualTo(attempt.Run.Spec.RunId), scenario);
+        Assert.That(attempt.Run.Result.Outcome, Is.EqualTo(expected), scenario);
+        Assert.That(attempt.Events, Has.Count.EqualTo(1), scenario);
+        var (published, phaseAtPublish, resultAtPublish) = attempt.Events[0];
+        Assert.That(published, Is.EqualTo(attempt.Run.Result), scenario);
+        Assert.That(phaseAtPublish, Is.EqualTo(BattlePhase.Finished), scenario);
+        Assert.That(resultAtPublish, Is.EqualTo(published), scenario);
+    }
+
+    private static IEnumerator WaitUntil(string description, Func<bool> condition, double timeout = 20)
+    {
+        var deadline = Time.realtimeSinceStartupAsDouble + timeout;
+        while (!condition())
+        {
+            Assert.That(Time.realtimeSinceStartupAsDouble, Is.LessThan(deadline), description);
+            yield return null;
+        }
+    }
+
+    private static IEnumerator ObserveFor(string description, Action sample)
+    {
+        var end = Time.timeAsDouble + SampleWindowSeconds;
+        yield return WaitUntil(description, () =>
+        {
+            sample();
+            return Time.timeAsDouble >= end;
+        }, 5);
+    }
+
+    private static T FindActive<T>() where T : Behaviour =>
+        UnityEngine.Object.FindObjectsByType<T>()
+            .SingleOrDefault(value => value.isActiveAndEnabled && value.gameObject.scene == SceneManager.GetActiveScene());
+
+    private static GameEndedPopup[] ResultPopups() =>
+        UnityEngine.Object.FindObjectsByType<GameEndedPopup>()
+            .Where(popup => popup.isActiveAndEnabled).ToArray();
+
+    private static GameEndedPopup AssertSinglePopup(Scene scene)
+    {
+        var popups = ResultPopups();
+        Assert.That(popups, Has.Length.EqualTo(1));
+        Assert.That(popups[0].gameObject.scene, Is.EqualTo(scene));
+        return popups[0];
+    }
+
+    private static Button FindButton(Behaviour popup, string name) =>
+        popup == null ? null : popup.GetComponentsInChildren<Button>().Single(button => button.name == name);
+
+    private static bool Click(Button button)
+    {
+        var eventSystem = EventSystem.current;
+        if (button == null || !button.isActiveAndEnabled || !button.IsInteractable() ||
+            eventSystem == null || !eventSystem.isActiveAndEnabled)
+            return false;
+
+        var pointer = new PointerEventData(eventSystem) { button = PointerEventData.InputButton.Left };
+        return ExecuteEvents.Execute(button.gameObject, pointer, ExecuteEvents.pointerClickHandler);
+    }
+
+    private enum Trigger
+    {
+        Death,
+        Timeout,
+        TimeoutThenDeath,
+        DeathThenTimeout,
+        DeathThenLateTimeout,
+        Quit
+    }
+
+    private sealed class Attempt : IDisposable
+    {
+        public readonly Scene Scene;
+        public readonly IBattleRun Run;
+        public readonly IHeroHolder Holder;
+        public readonly TimerData Timer;
+        public readonly List<(BattleResult Published, BattlePhase PhaseAtPublish, BattleResult ResultAtPublish)> Events = new();
+
+        public Attempt(Scene scene, IBattleRun run, IHeroHolder holder, TimerData timer)
+        {
+            Scene = scene;
+            Run = run;
+            Holder = holder;
+            Timer = timer;
+            Run.BattleFinished += Capture;
+        }
+
+        private void Capture(BattleResult result) => Events.Add((result, Run.Phase, Run.Result));
+
+        public void Dispose() => Run.BattleFinished -= Capture;
+    }
+}
+#endif

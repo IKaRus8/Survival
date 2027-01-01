@@ -30,6 +30,9 @@ namespace Logic.Services.Level.Survival.Grid
         private Transform _playerTransform;
         private GridElement _gridElementPrefab;
         private Vector3 _centerPosition;
+        private bool _disposed;
+
+        private bool CanBuild => !_disposed && _parentTransform != null;
 
         public IReadOnlyCollection<IGridElement> Grid => _grid;
 
@@ -71,19 +74,39 @@ namespace Logic.Services.Level.Survival.Grid
 
         private async UniTaskVoid CreateStartField()
         {
-            _gridElementPrefab = await _assetService.LoadWithComponent<GridElement>(GridPlaneKey);
+            if (!CanBuild)
+            {
+                return;
+            }
 
-            CreateLevelGrid(Vector3.zero).Forget();
+            var prefab = await _assetService.LoadWithComponent<GridElement>(GridPlaneKey);
+            if (!CanBuild)
+            {
+                return;
+            }
+
+            _gridElementPrefab = prefab;
+            await CreateLevelGrid(Vector3.zero);
         }
 
         private async UniTask CreateLevelGrid(Vector3 startPosition)
         {
+            if (!CanBuild)
+            {
+                return;
+            }
+
             _centerPosition = startPosition;
 
             var offsetList = GenerateGridOffsets();
 
             foreach (var offset in offsetList)
             {
+                if (!CanBuild)
+                {
+                    return;
+                }
+
                 var isEmpty = IsEmptyPosition(offset);
 
                 if (!isEmpty)
@@ -92,6 +115,10 @@ namespace Logic.Services.Level.Survival.Grid
                 }
 
                 var newGrid = await GetGridElement();
+                if (!CanBuild)
+                {
+                    return;
+                }
 
                 newGrid.SetPosition(offset);
 
@@ -117,16 +144,27 @@ namespace Logic.Services.Level.Survival.Grid
         {
             var elements = await Object.InstantiateAsync(_gridElementPrefab, _parentTransform);
 
-            if (elements.IsNullOrEmpty())
+            if (!CanBuild)
             {
-                Debug.LogError("Could not instantiate grid element");
-
+                if (elements != null)
+                {
+                    foreach (var element in elements)
+                    {
+                        if (element != null)
+                        {
+                            Object.Destroy(element.gameObject);
+                        }
+                    }
+                }
                 return null;
             }
 
-            var newGrid = elements[0];
+            if (elements.IsNullOrEmpty() || elements[0] == null)
+            {
+                throw new InvalidOperationException("Could not instantiate grid element");
+            }
 
-            return newGrid;
+            return elements[0];
         }
 
         private bool IsEmptyPosition(Vector3 targetPosition)
@@ -184,6 +222,7 @@ namespace Logic.Services.Level.Survival.Grid
 
         public void Dispose()
         {
+            _disposed = true;
             _disposables?.Dispose();
         }
     }

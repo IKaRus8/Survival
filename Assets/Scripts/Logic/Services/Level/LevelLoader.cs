@@ -1,35 +1,53 @@
+using System;
 using Cysharp.Threading.Tasks;
+using Data.Interfaces.Constants;
+using Features.Levels.Data.Models;
+using Features.Levels.Interfaces;
 using Logic.Interfaces.Services;
 using Logic.Interfaces.Services.Level;
-using Logic.RuntimeData;
 
 namespace Logic.Services.Level
 {
-    public class LevelLoader : ILevelLoader, ILevelParametersHolder
+    public class LevelLoader : ILevelLoader, ILevelRunSpecSource
     {
+        private const int SurvivalDurationSeconds = 120;
+
         private readonly ISceneLoader _sceneLoader;
-        
-        public LevelParameters Parameters { get; private set; }
+        private LevelRunSpec _pendingSpec;
+        private bool _loading;
 
         public LevelLoader(ISceneLoader sceneLoader)
         {
             _sceneLoader = sceneLoader;
         }
 
+        /// <inheritdoc/>
         public async UniTask LoadLevel()
         {
-            var parameters = new LevelParameters();
+            if (_loading)
+            {
+                return;
+            }
 
-            parameters.SetAsTimeLevel();
-
-            await LoadLevel(parameters);
+            _loading = true;
+            try
+            {
+                _pendingSpec = new LevelRunSpec(Constants.Scenes.SurvivalLevelScene, SurvivalDurationSeconds);
+                await _sceneLoader.LoadSceneAsync(_pendingSpec.LevelKey);
+            }
+            finally
+            {
+                _pendingSpec = null;
+                _loading = false;
+            }
         }
 
-        public async UniTask LoadLevel(LevelParameters parameters)
+        /// <inheritdoc/>
+        public LevelRunSpec TakeSpec()
         {
-            Parameters = parameters;
-            
-            await _sceneLoader.LoadSurvivalLevelSceneAsync();
+            var spec = _pendingSpec ?? throw new InvalidOperationException("Нет ожидающей спецификации Survival.");
+            _pendingSpec = null;
+            return spec;
         }
     }
 }

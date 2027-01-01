@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+using System;
 using System.Threading;
 using Cysharp.Threading.Tasks;
 using Data.Interfaces.Constants;
@@ -26,6 +26,7 @@ namespace Logic.Unity.Player
         private Animator _animator;
         
         private float _currentHealth;
+        private bool _deathReported;
         private Transform _transform;
         private AttackProcessView _attackProcessView;
         private Tween _currentRotationTween;
@@ -40,6 +41,9 @@ namespace Logic.Unity.Player
         public IHeroModel Model { get; private set; }
         public IAttackModel HeroAttackModel { get; private set; }
         public bool IsDead => _currentHealth <= 0f;
+
+        /// <inheritdoc/>
+        public event Action LethalDamageTaken;
 
         private void Awake()
         {
@@ -58,6 +62,7 @@ namespace Logic.Unity.Player
             HeroAttackModel = attackModel;
 
             _currentHealth = Model.Health;
+            _deathReported = false;
             
             _attackProcessView = new AttackProcessView(attackModel.AttackDelay);
         }
@@ -125,12 +130,18 @@ namespace Logic.Unity.Player
             _animator.ResetTrigger(_attack);
             _animator.SetTrigger(_die);
             
-            await UniTask.Delay(2500);
+            await UniTask.Delay(Constants.Hero.DeathAnimationMilliseconds);
         }
 
         public void TakeDamage(float damage)
         {
+            var wasAlive = _currentHealth > 0f;
             _currentHealth -= damage;
+            if (!_deathReported && wasAlive && IsDead)
+            {
+                _deathReported = true;
+                LethalDamageTaken?.Invoke();
+            }
         }
 
         public void Heal(float healAmount)

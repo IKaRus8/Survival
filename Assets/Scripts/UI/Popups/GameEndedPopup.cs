@@ -1,8 +1,8 @@
-using Logic.Interfaces.Services;
+using System;
+using Features.Battle.Data.Models;
 using UI.Interfaces.Popups;
 using UnityEngine;
 using UnityEngine.UI;
-using Zenject;
 
 namespace UI.Popups
 {
@@ -11,12 +11,16 @@ namespace UI.Popups
         [SerializeField]
         private Button _menuButton;
 
-        private ISceneLoader _sceneLoader;
+        private Action _backToMenu;
 
-        [Inject]
-        private void Construct(ISceneLoader sceneLoader)
+        /// <summary>Итог, для которого было открыто окно Survival.</summary>
+        public BattleResult Result { get; private set; }
+
+        /// <inheritdoc/>
+        public void Bind(BattleResult result, Action backToMenu)
         {
-            _sceneLoader = sceneLoader;
+            Result = result;
+            _backToMenu = backToMenu;
         }
 
         private void Awake()
@@ -26,7 +30,7 @@ namespace UI.Popups
 
         private void BackToMenu()
         {
-            _sceneLoader.LoadMenuSceneAsync();
+            _backToMenu?.Invoke();
         }
     }
 }

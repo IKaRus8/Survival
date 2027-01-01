@@ -20,6 +20,9 @@ namespace Data.Interfaces.Constants
 
         public static class Hero
         {
+            /// <summary>Время анимации смерти перед окном результата Survival в миллисекундах.</summary>
+            public const int DeathAnimationMilliseconds = 2500;
+
             public static class Id
             {
                 public const string SimpleHero = "hero_simple";

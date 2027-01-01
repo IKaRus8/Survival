@@ -42,6 +42,12 @@ namespace Logic.Services
             return timer;
         }
 
+        /// <inheritdoc/>
+        public void RemoveTimer(TimerData timer)
+        {
+            ActiveTimers.Remove(timer);
+        }
+
         private void Tick(Unit _)
         {
             foreach (var timer in ActiveTimers)
