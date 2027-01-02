@@ -2,7 +2,6 @@
 
 ## Текущая работа
 
-- [SURV-3 · Попытка уровня и единый исход боя](PLAN.md)
 - [UNITY-67 · Unity 6.7.1 и аудит плагинов](PLAN-UNITY-67-upgrade.md)
 - [SURV-01 · Агентная система и аудит Survival](PLAN-SURV-01-audit.md)
 - [Аудит кода и Git на fd78af1](../docs/AUDIT.md)
