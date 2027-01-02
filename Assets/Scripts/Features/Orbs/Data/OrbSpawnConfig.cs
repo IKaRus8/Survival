@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -9,7 +10,8 @@ namespace Data.Models
 
         public OrbSpawnConfig(params OrbSpawnParameters[] orbSpawnParameters)
         {
-            OrbSpawnParameters = orbSpawnParameters.OrderBy(o => o.Chance).ToArray();
+            var parameters = orbSpawnParameters ?? Array.Empty<OrbSpawnParameters>();
+            OrbSpawnParameters = Array.AsReadOnly(parameters.OrderBy(parameter => parameter?.Chance).ToArray());
         }
     }
 }

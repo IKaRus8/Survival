@@ -1,5 +1,6 @@
 using Data.Interfaces.Constants;
 using Features.Battle.Services;
+using Features.Orbs.Services;
 using Logic.Interfaces.Providers.Level;
 using Logic.Interfaces.Providers.Level.Enemies;
 using Logic.Interfaces.Services;
@@ -53,13 +54,14 @@ namespace Logic.Installers
                 .WithArguments(Constants.Settings.Spawn.LevelSpawnSettings);
             Container.BindInterfacesTo<BattleRun>().AsSingle().NonLazy();
             Container.BindInterfacesAndSelfTo<LevelTimer>().AsSingle().NonLazy();
+            Container.BindInterfacesAndSelfTo<OrbLifetime>().AsSingle();
             Container.Bind<OrbSystem>().AsSingle().NonLazy();
             Container.Bind<IOrbSpawner>().To<OrbSpawner>().AsSingle();
             Container.BindInterfacesTo<OrbTaker>().AsSingle().NonLazy();
             
             // Providers
             Container.BindInterfacesTo<SurvivalLevelRectanglesProvider>().AsSingle();
-            Container.Bind<IOrbSpawnConfigProvider>().To<OrbSpawnConfigProvider>().AsTransient();
+            Container.Bind<IOrbSpawnConfigProvider>().To<OrbSpawnConfigProvider>().AsSingle();
             Container.Bind<IOrbsProvider>().To<OrbsProvider>().AsSingle();
             
             

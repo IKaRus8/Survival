@@ -50,8 +50,6 @@ namespace Logic.Unity.Orbs
             mid.y += Random.Range(-RandomSpread, RandomSpread);
             mid.z += Random.Range(-RandomSpread, RandomSpread);
 
-            _sequence?.Kill();
-
             var reachedTarget = false;
             _sequence = DOTween.Sequence()
                 .Append(transform.DOMove(mid, FlightDuration * 0.5f).SetEase(Ease.OutQuad))
@@ -59,6 +57,7 @@ namespace Logic.Unity.Orbs
                 .OnComplete(() => reachedTarget = true);
             
             await _sequence.AsyncWaitForCompletion();
+            _sequence = null;
             if (!reachedTarget || this == null)
                 throw new OperationCanceledException();
 
@@ -67,6 +66,7 @@ namespace Logic.Unity.Orbs
 
         public void DestroyOrb()
         {
+            _sequence?.Kill();
             Destroy(gameObject);
         }
 
