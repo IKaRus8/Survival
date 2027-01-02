@@ -127,13 +127,15 @@ namespace Logic.Unity.Enemy
 
         public virtual async UniTask Die()
         {
+            var cancellationToken = destroyCancellationToken;
             Health = 0f;
             IsDead = true;
             CancelAttack();
 
             _animator.SetTrigger(_die);
             
-            await UniTask.Delay(1000);
+            await UniTask.Delay(1000, cancellationToken: cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             
             gameObject.SetActive(false);
         }

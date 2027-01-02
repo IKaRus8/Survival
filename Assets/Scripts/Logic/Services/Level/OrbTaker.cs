@@ -1,4 +1,6 @@
 using System;
+using System.Threading;
+using Core.ResourceLoader.Interfaces;
 using Cysharp.Threading.Tasks;
 using Data.Interfaces.Enums;
 using Logic.Interfaces.Providers.Level;
@@ -15,94 +17,114 @@ namespace Logic.Services.Level
     public class OrbTaker : IPauseHandler, IDisposable
     {
         private readonly IOrbsProvider _orbsProvider;
-        private readonly IDisposable _heroDisposable;
-        
-        private IDisposable _tickDisposable;
-        private IHero _hero;
+        private readonly IDisposable _heroSubscription;
+        private readonly CancellationToken _sceneCancellation;
 
-        public OrbTaker(
-            IOrbsProvider orbsProvider,
-            IHeroHolder heroHolder)
+        private IDisposable _tickSubscription;
+        private IHero _hero;
+        private bool _paused;
+        private bool _disposed;
+
+        public OrbTaker(IOrbsProvider orbsProvider, IHeroHolder heroHolder, ILifetime sceneLifetime)
         {
             _orbsProvider = orbsProvider;
-
-            _heroDisposable = heroHolder.HeroRx.Subscribe(OnHeroCreated);
+            _sceneCancellation = sceneLifetime.CancellationToken;
+            _heroSubscription = heroHolder.HeroRx.Subscribe(OnHeroChanged);
         }
-        
+
         public void Pause()
         {
-            _tickDisposable?.Dispose();
+            _paused = true;
+            UpdateSubscription();
         }
 
         public void Resume()
         {
-            _tickDisposable = Observable.Interval(TimeSpan.FromSeconds(1)).Subscribe(Tick);
+            _paused = false;
+            UpdateSubscription();
         }
 
-        private void OnHeroCreated(IHero hero)
+        private void OnHeroChanged(IHero hero)
         {
-            if (hero == null)
-            {
-                return;
-            }
-            
             _hero = hero;
-            
-            _heroDisposable?.Dispose();
-            
-            Resume();
+            UpdateSubscription();
         }
+
+        private void UpdateSubscription()
+        {
+            _tickSubscription?.Dispose();
+            _tickSubscription = null;
+            if (!_disposed && !_paused && IsAvailable(_hero))
+            {
+                _tickSubscription = Observable.Interval(TimeSpan.FromSeconds(1)).Subscribe(Tick);
+            }
+        }
+
+        private bool IsAvailable(IHero hero) =>
+            !_disposed && !_sceneCancellation.IsCancellationRequested &&
+            hero != null && !hero.IsDead && hero.Transform != null;
 
         private void Tick(Unit _)
         {
-            var heroRectangle = new Rectangle(_hero.Position, 4f);
-            
-            foreach (var orb in _orbsProvider.Orbs)
+            var hero = _hero;
+            if (!IsAvailable(hero))
+            {
+                return;
+            }
+
+            var heroRectangle = new Rectangle(hero.Position, 4f);
+            foreach (var orb in _orbsProvider.Orbs.ToArray())
             {
                 if (orb.IsTaken)
                 {
                     continue;
                 }
-                
-                var orbRectangle = new Rectangle(orb.Position, 1f);
 
+                var orbRectangle = new Rectangle(orb.Position, 1f);
                 if (heroRectangle.IsIntersection(orbRectangle))
                 {
-                    TakeOrb(orb).Forget();
+                    TakeOrb(orb, hero).Forget();
                 }
             }
         }
 
-        private async UniTask TakeOrb(IOrb orb)
+        private async UniTask TakeOrb(IOrb orb, IHero hero)
         {
-            await orb.FlyTo(_hero.Position);
-            
-            ApplyOrbEffect(orb.OrbType);
+            var orbType = orb.OrbType;
+            try
+            {
+                await orb.FlyTo(hero.Position).AttachExternalCancellation(_sceneCancellation);
+                if (ReferenceEquals(hero, _hero) && IsAvailable(hero))
+                {
+                    ApplyOrbEffect(orbType, hero);
+                }
+            }
+            finally
+            {
+                _orbsProvider.RemoveOrb(orb);
+            }
         }
 
-        private void ApplyOrbEffect(OrbTypes orbType)
+        private static void ApplyOrbEffect(OrbTypes orbType, IHero hero)
         {
             switch (orbType)
             {
                 case OrbTypes.Heal:
-                {
-                    var healAmount = _hero.Model.Health * 0.1f;
-                    
-                    _hero.Heal(healAmount);
-                    
+                    hero.Heal(hero.Model.Health * 0.1f);
                     break;
-                }
-                
-                case OrbTypes.None: break;
-                case OrbTypes.Experience: break;
-                default: throw new ArgumentOutOfRangeException(nameof(orbType), orbType, null);
+                case OrbTypes.None:
+                case OrbTypes.Experience:
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(orbType), orbType, null);
             }
         }
 
         public void Dispose()
         {
-            _heroDisposable?.Dispose();
-            _tickDisposable?.Dispose();
+            _disposed = true;
+            _heroSubscription.Dispose();
+            _tickSubscription?.Dispose();
         }
     }
 }

@@ -1,5 +1,8 @@
+using System;
+using System.Threading;
 using Cysharp.Threading.Tasks;
-using Logic.Interfaces.Services;
+using Logic.Interfaces.Providers.Level;
+using Logic.Interfaces.Providers.Level.Enemies;
 using Logic.Interfaces.Services.Level;
 using Logic.Interfaces.Services.Level.Enemy;
 using Logic.Interfaces.Unity.Enemy;
@@ -10,29 +13,63 @@ namespace Logic.Services.Level.Enemy
 {
     public class EnemyFactory : IEnemyFactory
     {
-        private readonly DiContainer _container;
-        private readonly IAssetService _assetService;
-        private readonly Transform _enemiesContainer;
+        private readonly IInstantiator _instantiator;
+        private readonly LevelPrefabCache _prefabs;
+        private readonly IBaseSceneObjectContainer _sceneObjects;
+        private readonly IEnemyModelsProvider _enemyModels;
+        private readonly IAttackModelsProvider _attackModels;
+        private readonly IEnemyProvider _enemies;
 
         public EnemyFactory(
-            DiContainer container,
-            IAssetService assetService,
-            IBaseSceneObjectContainer sceneObjectContainer)
+            IInstantiator instantiator,
+            LevelPrefabCache prefabs,
+            IBaseSceneObjectContainer sceneObjects,
+            IEnemyModelsProvider enemyModels,
+            IAttackModelsProvider attackModels,
+            IEnemyProvider enemies)
         {
-            _container = container;
-            _assetService = assetService;
-            
-            _enemiesContainer = sceneObjectContainer.EnemiesContainer;
+            _instantiator = instantiator;
+            _prefabs = prefabs;
+            _sceneObjects = sceneObjects;
+            _enemyModels = enemyModels;
+            _attackModels = attackModels;
+            _enemies = enemies;
         }
 
-        public async UniTask<IEnemy> CreateAsync(string id)
+        /// <inheritdoc/>
+        public async UniTask CreateAsync(string id, Func<Vector3?> getPosition, CancellationToken cancellationToken)
         {
-            var enemyPrefab = await _assetService
-                .LoadAndInstantiateAsync(id, _enemiesContainer);
+            var prefab = await _prefabs.LoadAsync(id, cancellationToken);
+            var parent = _sceneObjects.EnemiesContainer;
+            _prefabs.EnsureCanInstantiate(parent, cancellationToken);
 
-            _container.InjectGameObject(enemyPrefab);
-        
-            return enemyPrefab.GetComponent<IEnemy>();
+            var position = getPosition();
+            if (!position.HasValue)
+            {
+                return;
+            }
+
+            var model = _enemyModels.GetEnemyModel(id);
+            var attackModel = _attackModels.GetAttackModel(model.AttackModelId);
+            var instance = _instantiator.InstantiatePrefab(prefab, position.Value, prefab.transform.rotation, parent);
+            try
+            {
+                var enemy = instance.GetComponent<IEnemy>();
+                if (enemy == null)
+                {
+                    throw new InvalidOperationException($"У префаба '{id}' нет IEnemy.");
+                }
+
+                enemy.Initialize(model, attackModel);
+                enemy.ReInitialize();
+                _prefabs.EnsureCanInstantiate(parent, cancellationToken);
+                _enemies.AddEnemy(enemy);
+            }
+            catch
+            {
+                UnityEngine.Object.Destroy(instance);
+                throw;
+            }
         }
     }
 }

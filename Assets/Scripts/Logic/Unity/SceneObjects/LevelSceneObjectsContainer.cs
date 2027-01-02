@@ -13,11 +13,5 @@ namespace Logic.Unity.SceneObjects
         public Transform GridParent => _gridParent;
         public Transform OrbsContainer => _orbsContainer;
 
-        protected override void Awake()
-        {
-            base.Awake();
-
-            IBaseSceneObjectContainer.PopupContainer = _popupContainer;
-        }
     }
 }

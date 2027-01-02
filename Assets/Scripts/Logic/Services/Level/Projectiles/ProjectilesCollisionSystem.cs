@@ -9,7 +9,7 @@ using Utilities.Extensions;
 
 namespace Logic.Services.Level.Projectiles
 {
-    public class ProjectilesCollisionSystem : IProjectilesCollisionSystem, IDisposable
+    public class ProjectilesCollisionSystem : IDisposable
     {
         private readonly IRectanglesProvider _rectanglesProvider;
         private readonly IProjectileDamageSystem _damageSystem;
@@ -41,16 +41,19 @@ namespace Logic.Services.Level.Projectiles
 
                 foreach (var enemyRectangle in nearestEnemies)
                 {
-                    if (projectilesRectangle.IsIntersection(enemyRectangle))
+                    if (!projectilesRectangle.IsIntersection(enemyRectangle))
                     {
-                        _projectilesProvider.RemoveProjectile(projectile);
-                        
-                        _damageSystem.DoDamage(projectile, enemyRectangle.EnemyLink);
-
-                        _vfxService.ShowVfx(projectile.DestroyVfxId, projectile.Position);
-                        
-                        break;
+                        continue;
                     }
+
+                    _projectilesProvider.TryFinish(projectile, hit =>
+                    {
+                        var vfxId = hit.DestroyVfxId;
+                        var position = hit.Position;
+                        _damageSystem.DoDamage(hit, enemyRectangle.EnemyLink);
+                        _vfxService.ShowVfx(vfxId, position);
+                    });
+                    break;
                 }
             }
         }

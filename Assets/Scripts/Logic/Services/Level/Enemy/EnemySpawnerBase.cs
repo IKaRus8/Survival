@@ -1,11 +1,11 @@
 using System;
 using System.Linq;
+using System.Threading;
 using Cysharp.Threading.Tasks;
 using Logic.Interfaces.Providers.Level;
 using Logic.Interfaces.Providers.Level.Enemies;
 using Logic.Interfaces.Services.Level;
 using Logic.Interfaces.Services.Level.Enemy;
-using Logic.Interfaces.Unity.Enemy;
 using R3;
 using UnityEngine;
 
@@ -14,103 +14,94 @@ namespace Logic.Services
     public abstract class EnemySpawnerBase : IPauseHandler, IDisposable
     {
         protected abstract string EnemyId { get; }
-        protected abstract string SpawnSettingsId { get; }
-        
-        private readonly IEnemySpawnSettingsProvider _enemySpawnSettingsProvider;
-        private readonly IEnemyFactory _factory;
-        private readonly IEnemyModelsProvider _enemyModelsProvider;
-        private readonly IAttackModelsProvider _attackModelsProvider;
-        private readonly IEnemyProvider _enemyProvider;
-        private readonly IDisposable _settingDisposable;
 
-        private GameObject _enemyPrefab;
-        private IDisposable _spawnDisposable;
+        private readonly IEnemySpawnSettingsProvider _spawnSettings;
+        private readonly IEnemyFactory _factory;
+        private readonly IEnemyProvider _enemies;
+
+        private IDisposable _spawnSubscription;
+        private CancellationTokenSource _spawnLifetime;
+        private bool _spawning;
+        private bool _disposed;
 
         protected EnemySpawnerBase(
-            IEnemySpawnSettingsProvider enemySpawnSettingsProvider,
+            IEnemySpawnSettingsProvider spawnSettings,
             IEnemyFactory factory,
-            IEnemyModelsProvider enemyModelsProvider,
-            IAttackModelsProvider attackModelsProvider,
-            IEnemyProvider enemyProvider)
+            IEnemyProvider enemies)
         {
-            _enemySpawnSettingsProvider = enemySpawnSettingsProvider;
+            _spawnSettings = spawnSettings;
             _factory = factory;
-            _enemyModelsProvider = enemyModelsProvider;
-            _attackModelsProvider = attackModelsProvider;
-            _enemyProvider = enemyProvider;
-            
-            StartSpawn();
+            _enemies = enemies;
+
+            Resume();
         }
 
         public void Pause()
         {
-            _spawnDisposable?.Dispose();
+            _spawnSubscription?.Dispose();
+            _spawnSubscription = null;
+            _spawnLifetime?.Cancel();
+            _spawnLifetime?.Dispose();
+            _spawnLifetime = null;
         }
 
         public void Resume()
         {
-            StartSpawn();
-        }
-
-        protected abstract Vector3 GetSpawnPosition();
-
-        private void StartSpawn()
-        {
-            _spawnDisposable?.Dispose();
-            
-            _spawnDisposable = Observable.Interval(_enemySpawnSettingsProvider.SpawnCooldown)
-                .Subscribe(SpawnProcess);
-        }
-
-        private void SpawnProcess(Unit _)
-        {
-            SpawnEnemy().Forget();
-        }
-
-        private async UniTaskVoid SpawnEnemy()
-        {
-            var spawnProbability = _enemySpawnSettingsProvider.GetChanceForSpawn();
-
-            var random = RandomHelper.GetChance();
-
-            if (random > spawnProbability)
+            if (_disposed || _spawnLifetime != null)
             {
                 return;
             }
-            
-            var enemy = _enemyProvider.DeadEnemies.FirstOrDefault(e => e.Id == EnemyId);
 
-            if (enemy == null)
+            _spawnLifetime = new CancellationTokenSource();
+            var token = _spawnLifetime.Token;
+            _spawnSubscription = Observable.Interval(_spawnSettings.SpawnCooldown)
+                .Subscribe(_ => SpawnEnemy(token).Forget());
+        }
+
+        /// <summary>Выбирает доступную позицию появления на текущем уровне.</summary>
+        protected abstract Vector3? GetSpawnPosition();
+
+        private async UniTask SpawnEnemy(CancellationToken cancellationToken)
+        {
+            if (_spawning || cancellationToken.IsCancellationRequested)
             {
-                enemy = await _factory.CreateAsync(EnemyId);
-
-                var model = _enemyModelsProvider.GetEnemyModel(EnemyId);
-                var attackModel = _attackModelsProvider.GetAttackModel(model.AttackModelId);
-                
-                enemy.Initialize(model, attackModel);
-
-                AddEnemy(enemy);
+                return;
             }
 
-            PrepareEnemy(enemy);
-        }
+            var spawnProbability = _spawnSettings.GetChanceForSpawn();
+            if (RandomHelper.GetChance() > spawnProbability)
+            {
+                return;
+            }
 
-        private void PrepareEnemy(IEnemy enemy)
-        {
-            enemy.MoveTo(GetSpawnPosition());
-            
-            enemy.ReInitialize();
-        }
+            var enemy = _enemies.DeadEnemies.FirstOrDefault(e => e.Id == EnemyId);
+            if (enemy != null)
+            {
+                var position = GetSpawnPosition();
+                if (position.HasValue)
+                {
+                    enemy.MoveTo(position.Value);
+                    enemy.ReInitialize();
+                }
 
-        private void AddEnemy(IEnemy enemy)
-        {
-            _enemyProvider.AddEnemy(enemy);
+                return;
+            }
+
+            _spawning = true;
+            try
+            {
+                await _factory.CreateAsync(EnemyId, GetSpawnPosition, cancellationToken);
+            }
+            finally
+            {
+                _spawning = false;
+            }
         }
 
         public void Dispose()
         {
-            _spawnDisposable?.Dispose();
-            _settingDisposable?.Dispose();
+            _disposed = true;
+            Pause();
         }
     }
 }

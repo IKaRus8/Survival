@@ -1,4 +1,3 @@
-using System;
 using Features.Battle.Data.Models;
 using Features.Levels.Data.Models;
 
@@ -18,9 +17,6 @@ namespace Features.Battle.Interfaces
 
         /// <summary>Игрок начал уход из попытки или её сцена завершила работу.</summary>
         bool IsLeaving { get; }
-
-        /// <summary>Однократно сообщает зафиксированный итог синхронным подписчикам.</summary>
-        event Action<BattleResult> BattleFinished;
 
         /// <summary>Принимает кадр Unity, в котором истекло время. Победа определяется после этого кадра.</summary>
         void ReportTimeExpired(int frame);

@@ -1,72 +1,131 @@
 using System;
+using System.Threading;
+using Core.ResourceLoader.Interfaces;
+using Core.ScreenManager.Interfaces;
 using Cysharp.Threading.Tasks;
 using Features.Battle.Data.Models;
 using Features.Battle.Interfaces;
 using Logic.Interfaces.Presenters;
-using Logic.Interfaces.Services;
 using Logic.Interfaces.Services.Level;
 using Logic.Services.Level;
 using UI.Interfaces.Popups;
+using UnityEngine;
 using Zenject;
 
 namespace Logic.Presenters
 {
-    public class SettingsPopupPresenter : ISettingsPopupPresenter, IDisposable
+    public class SettingsPopupPresenter : ISettingsPopupPresenter
     {
-        private const string SettingsPopupKey = "SettingsPopup";
+        private static readonly ScreenDefinition<ISettingsPopup> Screen = new("SettingsPopup", ScreenKind.Popup);
 
         private readonly IPauseService _pauseService;
-        private readonly IPopupSystem _popupSystem;
+        private readonly IScreenManager _screens;
+        private readonly ILifetime _lifetime;
         private readonly LevelMenuExit _menuExit;
         private readonly IBattleRun _battleRun;
-        private bool _disposed;
+        private CancellationTokenSource _opening;
+        private ISettingsPopup _popup;
+        private bool _paused;
+        private bool _battleEnded;
+        private bool _openingFailed;
 
         public SettingsPopupPresenter(
             IPauseService pauseService,
-            IPopupSystem popupSystem,
+            IScreenManager screens,
+            ILifetime lifetime,
             LevelMenuExit menuExit,
             [InjectOptional] IBattleRun battleRun)
         {
             _pauseService = pauseService;
-            _popupSystem = popupSystem;
+            _screens = screens;
+            _lifetime = lifetime;
             _menuExit = menuExit;
             _battleRun = battleRun;
         }
 
+        /// <inheritdoc/>
         public async UniTask Show()
         {
-            if (!CanShow())
-            {
+            if (_opening != null || _popup != null || !CanShow())
                 return;
-            }
 
-            _pauseService.Pause();
-            var popup = await _popupSystem.ShowPopup<ISettingsPopup>(SettingsPopupKey, CanShow);
-            popup?.Bind(Resume, ToMenu, () => _battleRun?.IsLeaving != true);
-        }
-
-        /// <summary>Запрещает показ ожидающих экземпляров из выгружаемой сцены.</summary>
-        public void Dispose()
-        {
-            _disposed = true;
-        }
-
-        private bool CanShow()
-        {
-            return !_disposed && (_battleRun == null || _battleRun.Phase == BattlePhase.Active);
-        }
-
-        private void Resume()
-        {
-            if (CanShow())
+            using var opening = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.CancellationToken);
+            _opening = opening;
+            try
             {
-                _pauseService.Resume();
+                if (!_paused)
+                {
+                    _pauseService.Pause();
+                    _paused = true;
+                }
+
+                await Open(opening.Token);
+            }
+            finally
+            {
+                _opening = null;
             }
         }
 
-        private void ToMenu()
+        private async UniTask Open(CancellationToken token)
         {
-            _menuExit.LoadMenuAsync().Forget();
+            try
+            {
+                using var inputBlock = _screens.AcquireInputBlock();
+                var popup = await _screens.ShowAsync(Screen, token);
+                if (popup == null)
+                    return;
+
+                if (!CanShow())
+                {
+                    popup.Close();
+                    return;
+                }
+
+                _popup = popup;
+                popup.Bind(() => Resume(popup), () => ToMenu(popup));
+                popup.SubscribeClose(() => _popup = null);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception exception)
+            {
+                if (token.IsCancellationRequested || !CanShow())
+                    return;
+
+                _openingFailed = true;
+                Debug.LogException(exception);
+                _menuExit.LoadMenuAsync().Forget();
+            }
+        }
+
+        /// <inheritdoc/>
+        public void EndBattle(BattleOutcome outcome)
+        {
+            _battleEnded = true;
+            _opening?.Cancel();
+            if (outcome != BattleOutcome.Quit)
+                _popup?.Close();
+        }
+
+        private bool CanShow() => _lifetime.IsOngoing && !_battleEnded && !_openingFailed &&
+            (_battleRun == null || _battleRun.Phase == BattlePhase.Active && !_battleRun.IsLeaving);
+
+        private void Resume(ISettingsPopup popup)
+        {
+            if (_popup != popup || !CanShow())
+                return;
+
+            popup.Close();
+            _paused = false;
+            _pauseService.Resume();
+        }
+
+        private void ToMenu(ISettingsPopup popup)
+        {
+            if (_popup == popup)
+                _menuExit.LoadMenuAsync().Forget();
         }
     }
 }

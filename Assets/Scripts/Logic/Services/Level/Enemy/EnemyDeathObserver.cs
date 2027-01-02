@@ -1,58 +1,45 @@
 using System;
-using JetBrains.Annotations;
+using Core.Events.Interfaces;
+using Cysharp.Threading.Tasks;
 using Logic.Interfaces.Providers.Level.Enemies;
-using Logic.Interfaces.Services.Level.Enemy;
-using Logic.Interfaces.Unity.Enemy;
 using R3;
 
 namespace Logic.Services.Level.Enemy
 {
-    [UsedImplicitly]
-    public class EnemyDeathObserver : IEnemyDeathObserver, IDisposable
+    public class EnemyDeathObserver : IDisposable
     {
         private readonly IEnemyProvider _enemyProvider;
-        private readonly IDisposable _updateDisposable;
-        
-        public Subject<IEnemy> EnemyDeadRx { get; }
+        private readonly IEventBus _events;
+        private readonly IDisposable _updateSubscription;
 
-        public EnemyDeathObserver(IEnemyProvider enemyProvider)
+        public EnemyDeathObserver(IEnemyProvider enemyProvider, IEventBus events)
         {
-            _enemyProvider = enemyProvider;    
-            EnemyDeadRx = new Subject<IEnemy>();
-
-            _updateDisposable = Observable.EveryUpdate().Subscribe(UpdateState);
+            _enemyProvider = enemyProvider;
+            _events = events;
+            _updateSubscription = Observable.EveryUpdate().Subscribe(UpdateState);
         }
 
-        private void UpdateState(Unit unit)
+        private void UpdateState(Unit _)
         {
-            FindDeadEnemy();
-        }
-
-        private void FindDeadEnemy()
-        {
-            var enemies = _enemyProvider.AliveEnemies;
-
-            foreach (var enemy in enemies)
+            foreach (var enemy in _enemyProvider.AliveEnemies)
             {
-                if (enemy.Health > 0)
+                if (enemy.IsDead || enemy.Health > 0)
                 {
                     continue;
                 }
-                
-                KillEnemy(enemy);
-            }
-        }
 
-        private void KillEnemy(IEnemy enemy)
-        {
-            enemy.Die();
-            
-            EnemyDeadRx.OnNext(enemy);
+                var position = enemy.Position;
+                enemy.Die().Forget();
+                if (enemy.IsDead)
+                {
+                    _events.Publish(new EnemyDied(position));
+                }
+            }
         }
 
         public void Dispose()
         {
-            _updateDisposable?.Dispose();
+            _updateSubscription.Dispose();
         }
     }
 }

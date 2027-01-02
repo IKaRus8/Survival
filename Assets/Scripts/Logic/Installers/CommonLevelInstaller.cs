@@ -1,7 +1,9 @@
+using Core.Events;
+using Core.ResourceLoader;
+using Core.ScreenManager;
 using Logic.Interfaces.Providers.Level;
 using Logic.Interfaces.Providers.Level.Enemies;
 using Logic.Interfaces.Providers.Level.Hero;
-using Logic.Interfaces.Providers.Level.Projectiles;
 using Logic.Interfaces.Services.Level;
 using Logic.Interfaces.Services.Level.Enemy;
 using Logic.Interfaces.Services.Level.Hero;
@@ -10,7 +12,6 @@ using Logic.Presenters;
 using Logic.Providers.Level;
 using Logic.Providers.Level.Enemies;
 using Logic.Providers.Level.Hero;
-using Logic.Providers.Level.Projectiles;
 using Logic.Services.Input;
 using Logic.Services.Level;
 using Logic.Services.Level.Attack;
@@ -28,6 +29,10 @@ namespace Logic.Installers
     {
         public override void InstallBindings()
         {
+            Container.BindInterfacesTo<Lifetime>().AsSingle();
+            EventBusInstaller.Install(Container);
+            ScreenManagerInstaller.Install(Container);
+
             // Scene objects 
             Container.Bind<UI.Input.FloatingJoystick>().FromComponentInHierarchy().AsSingle();
 
@@ -38,12 +43,12 @@ namespace Logic.Installers
             Container.BindInterfacesTo<CameraMovementSystem>().AsSingle().NonLazy();
             Container.BindInterfacesTo<EnemyDeathObserver>().AsSingle().NonLazy();
             Container.BindInterfacesTo<DamageSystem>().AsSingle().NonLazy();
-            Container.Bind<IProjectileFabric>().To<ProjectileFabric>().AsTransient();
             Container.Bind<IProjectileDamageSystem>().To<ProjectileDamageSystem>().AsTransient();
             Container.Bind<IPauseService>().To<PauseService>().AsSingle();
             Container.Bind<LevelMenuExit>().AsSingle();
             Container.Bind<IVfxService>().To<VfxService>().AsSingle();
-            Container.Bind<IEnemyFactory>().To<EnemyFactory>().AsTransient();
+            Container.BindInterfacesAndSelfTo<LevelPrefabCache>().AsSingle();
+            Container.Bind<IEnemyFactory>().To<EnemyFactory>().AsSingle();
             Container.BindInterfacesTo<ProjectilesCollisionSystem>().AsSingle().NonLazy();
             Container.BindInterfacesTo<PlayerTargetObserver>().AsSingle().NonLazy();
             Container.BindInterfacesTo<HeroAttackService>().AsSingle().NonLazy();
@@ -52,7 +57,6 @@ namespace Logic.Installers
             Container.BindInterfacesTo<EnemyProvider>().AsSingle();
             Container.Bind<IEnemyModelsProvider>().To<EnemyModelsProvider>().AsSingle();
             Container.Bind<IHeroModelsProvider>().To<HeroModelsProvider>().AsSingle();
-            Container.Bind<IProjectilesProvider>().To<ProjectilesProvider>().AsSingle();
             Container.Bind<IAttackModelsProvider>().To<AttackModelsProvider>().AsSingle();
 
             //Presenters

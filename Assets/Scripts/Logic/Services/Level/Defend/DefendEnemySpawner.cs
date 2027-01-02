@@ -12,27 +12,17 @@ namespace Logic.Services.Level.Defend
         private readonly IEnemySpawnPointsProvider _spawnPointsProvider;
 
         protected override string EnemyId => Constants.Enemy.Id.NavEnemy;
-        protected override string SpawnSettingsId => Constants.Settings.Spawn.DefendSpawnSettings;
-        
+
         public DefendEnemySpawner(
             IEnemySpawnPointsProvider spawnPointsProvider,
             IEnemySpawnSettingsProvider enemySpawnSettingsProvider,
             IEnemyFactory factory,
-            IEnemyModelsProvider enemyModelsProvider,
-            IAttackModelsProvider attackModelsProvider,
-            IEnemyProvider enemyProvider) 
-            : base(enemySpawnSettingsProvider,
-            factory,
-            enemyModelsProvider,
-            attackModelsProvider,
-            enemyProvider)
+            IEnemyProvider enemyProvider)
+            : base(enemySpawnSettingsProvider, factory, enemyProvider)
         {
             _spawnPointsProvider = spawnPointsProvider;
         }
-        
-        protected override Vector3 GetSpawnPosition()
-        {
-            return _spawnPointsProvider.GetRandomSpawnPoint();
-        }
+
+        protected override Vector3? GetSpawnPosition() => _spawnPointsProvider.GetRandomSpawnPoint();
     }
 }

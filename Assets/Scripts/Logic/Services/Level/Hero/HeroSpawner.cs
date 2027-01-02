@@ -1,11 +1,11 @@
+using System;
+using System.Threading;
 using Cysharp.Threading.Tasks;
 using Logic.Interfaces.Providers.Level;
 using Logic.Interfaces.Providers.Level.Hero;
-using Logic.Interfaces.Services;
 using Logic.Interfaces.Services.Level;
 using Logic.Interfaces.Services.Level.Hero;
 using Logic.Interfaces.Unity.Player;
-using Unity.Mathematics;
 using UnityEngine;
 using Zenject;
 
@@ -13,62 +13,57 @@ namespace Logic.Services.Level.Hero
 {
     public class HeroSpawner : IHeroSpawner
     {
-        private readonly IAssetService _assetService;
+        private readonly LevelPrefabCache _prefabs;
         private readonly IHeroModelsProvider _heroModelsProvider;
-        private readonly IBaseSceneObjectContainer _sceneObjectContainer;
+        private readonly IBaseSceneObjectContainer _sceneObjects;
         private readonly IAttackModelsProvider _attackModelsProvider;
-        private readonly IInstantiator _container;
+        private readonly IInstantiator _instantiator;
 
         public HeroSpawner(
-             IAssetService assetService,
-             IHeroModelsProvider heroModelsProvider,
-             IBaseSceneObjectContainer sceneObjectContainer,
-             IAttackModelsProvider attackModelsProvider,
-             IInstantiator diContainer)
+            LevelPrefabCache prefabs,
+            IHeroModelsProvider heroModelsProvider,
+            IBaseSceneObjectContainer sceneObjects,
+            IAttackModelsProvider attackModelsProvider,
+            IInstantiator instantiator)
         {
-            _assetService = assetService;
+            _prefabs = prefabs;
             _heroModelsProvider = heroModelsProvider;
-            _sceneObjectContainer = sceneObjectContainer;
+            _sceneObjects = sceneObjects;
             _attackModelsProvider = attackModelsProvider;
-            _container = diContainer;
+            _instantiator = instantiator;
         }
 
-        public async UniTask<IHero> CreateAsync(string heroId)
+        /// <inheritdoc/>
+        public async UniTask<IHero> CreateAsync(string heroId, CancellationToken cancellationToken = default)
         {
-            var heroGameObject = await _assetService.LoadAssetAsync<GameObject>(heroId);
+            var prefab = await _prefabs.LoadAsync(heroId, cancellationToken);
+            var parent = _sceneObjects.LevelContainer;
+            _prefabs.EnsureCanInstantiate(parent, cancellationToken);
 
-            var hero = GameObject.Instantiate(heroGameObject);// _container.InstantiatePrefab(heroGameObject);
+            var heroModel = _heroModelsProvider.GetHeroModel(heroId);
+            var attackModel = _attackModelsProvider.GetAttackModel(heroModel.AttackModelId);
+            var instance = _instantiator.InstantiatePrefab(
+                prefab, GetSpawnPosition(prefab), prefab.transform.rotation, parent);
+            try
+            {
+                var hero = instance.GetComponent<IHero>();
+                if (hero == null)
+                {
+                    throw new InvalidOperationException($"У префаба '{heroId}' нет IHero.");
+                }
 
-            AdditionalLogic(hero);
-
-            PlaceHero(hero.transform);
-
-            var heroComponent = hero.GetComponent<IHero>();
-
-			InitHero(heroComponent);
-
-			return heroComponent;
+                hero.Initialize(heroModel, attackModel);
+                _prefabs.EnsureCanInstantiate(parent, cancellationToken);
+                return hero;
+            }
+            catch
+            {
+                UnityEngine.Object.Destroy(instance);
+                throw;
+            }
         }
 
-        protected virtual void AdditionalLogic(GameObject hero)
-        {
-
-        }
-
-        protected virtual void PlaceHero(Transform heroTransform)
-        {
-            heroTransform.SetParent(_sceneObjectContainer.LevelContainer);
-            heroTransform.position = RandomHelper.GetRandomVector(6f);
-		}
-
-        private void InitHero(IHero hero)
-        {
-			var position = RandomHelper.GetRandomVector(6f);
-
-			var heroModel = _heroModelsProvider.GetHeroModel(hero.Id);
-			var attackModel = _attackModelsProvider.GetAttackModel(heroModel.AttackModelId);
-
-			hero.Initialize(heroModel, attackModel);
-		}
-     }
+        /// <summary>Выбирает игровую позицию появления героя.</summary>
+        protected virtual Vector3 GetSpawnPosition(GameObject prefab) => RandomHelper.GetRandomVector(6f);
+    }
 }

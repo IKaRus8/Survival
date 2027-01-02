@@ -1,0 +1,426 @@
+#if UNITY_INCLUDE_TESTS
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Text.RegularExpressions;
+using Core.Events;
+using Core.ResourceLoader;
+using Core.ResourceLoader.Interfaces;
+using Cysharp.Threading.Tasks;
+using Data.Interfaces.Constants;
+using Data.Interfaces.Models;
+using Data.Interfaces.Models.Attack;
+using Data.Models.Attack;
+using Features.Battle.Services;
+using Features.Levels.Data.Models;
+using Features.Levels.Interfaces;
+using Logic.Interfaces.Providers.Level.Projectiles;
+using Logic.Interfaces.Services.Level;
+using Logic.Interfaces.Services.Level.Projectiles;
+using Logic.Interfaces.Services.Player;
+using Logic.Interfaces.Unity.Enemy;
+using Logic.Interfaces.Unity.Player;
+using Logic.Providers.Level;
+using Logic.Providers.Level.Enemies;
+using Logic.Providers.Level.Projectiles;
+using Logic.Services.Level.Attack;
+using Logic.Services.Level.Hero;
+using Logic.Services.Level.Projectiles;
+using Logic.Unity.Player;
+using Logic.Unity.Projectiles;
+using NUnit.Framework;
+using R3;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.AddressableAssets;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+using Zenject;
+using Object = UnityEngine.Object;
+
+public sealed class ProjectilePoolPlayModeTests
+{
+    private const string DefendPath = "Assets/Scenes/DefendLevelScene.unity";
+    private const string PreviousStartKey = "ProjectilePoolPlayModeTests.PreviousStart";
+    private const string RestoreStartKey = "ProjectilePoolPlayModeTests.RestoreStart";
+    private static readonly RangeAttackModel Shot = new("test", 11f, 1f, 10f, 0f, "hit");
+
+    [UnitySetUp]
+    public IEnumerator EnterDefend()
+    {
+        var start = AssetDatabase.LoadAssetAtPath<SceneAsset>(DefendPath);
+        Assert.That(start, Is.Not.Null);
+        SessionState.SetString(PreviousStartKey, AssetDatabase.GetAssetPath(EditorSceneManager.playModeStartScene) ?? "");
+        SessionState.SetBool(RestoreStartKey, true);
+        EditorSceneManager.playModeStartScene = start;
+        var reloadDomain = !EditorSettings.enterPlayModeOptionsEnabled ||
+                           (EditorSettings.enterPlayModeOptions & EnterPlayModeOptions.DisableDomainReload) == 0;
+        yield return new EnterPlayMode(reloadDomain);
+    }
+
+    [UnityTearDown]
+    public IEnumerator RestoreEditor()
+    {
+        if (!SessionState.GetBool(RestoreStartKey, false))
+            yield break;
+
+        var path = SessionState.GetString(PreviousStartKey, "");
+        EditorSceneManager.playModeStartScene = string.IsNullOrEmpty(path)
+            ? null
+            : AssetDatabase.LoadAssetAtPath<SceneAsset>(path);
+        SessionState.EraseString(PreviousStartKey);
+        SessionState.EraseBool(RestoreStartKey);
+        if (EditorApplication.isPlayingOrWillChangePlaymode)
+            yield return new ExitPlayMode();
+    }
+
+    [UnityTest]
+    public IEnumerator DelayedReadinessRejectsPausedChangedDeadAndLeavingAttacks()
+    {
+        foreach (var trigger in new[] { Trigger.Pause, Trigger.ChangeTarget, Trigger.TargetDeath, Trigger.Exit })
+        {
+            using var fixture = new PoolFixture();
+            var target = new EnemyStub(Vector3.forward);
+            fixture.State.TargetRx.Value = target;
+            using var attack = fixture.StartAttack();
+            yield return WaitFor(() => fixture.Fabric.Requests.Count == 1, $"{trigger}: первая атака ожидает загрузку");
+            var original = fixture.Fabric.Requests.Single();
+            var nextTarget = new EnemyStub(Vector3.right);
+
+            switch (trigger)
+            {
+                case Trigger.Pause:
+                    attack.Pause();
+                    attack.Resume();
+                    attack.Resume();
+                    break;
+                case Trigger.ChangeTarget:
+                    fixture.State.TargetRx.Value = nextTarget;
+                    fixture.State.TargetRx.Value = target;
+                    break;
+                case Trigger.TargetDeath:
+                    target.TakeDamage(target.Health);
+                    break;
+                case Trigger.Exit:
+                    fixture.Run.RequestExit();
+                    attack.Resume();
+                    break;
+            }
+
+            if (trigger != Trigger.TargetDeath)
+                Assert.That(original.Token.IsCancellationRequested, Is.True, trigger.ToString());
+
+            fixture.Resources.Succeed(fixture.Prefab);
+            yield return WaitFor(() => original.Completed, $"{trigger}: завершение первого запроса");
+            Assert.That(original.Fired, Is.False, trigger.ToString());
+
+            if (trigger == Trigger.Exit)
+            {
+                using var nextAttempt = new PoolFixture();
+                nextAttempt.State.TargetRx.Value = nextTarget;
+                using var nextAttack = nextAttempt.StartAttack();
+                nextAttempt.Resources.Succeed(nextAttempt.Prefab);
+                yield return WaitFor(() => nextAttempt.Pool.ActiveProjectiles.Count == 1, "выстрел в новой попытке");
+                Assert.That(fixture.Fabric.Requests.Count, Is.EqualTo(1));
+                Assert.That(fixture.Pool.ActiveProjectiles, Is.Empty);
+                continue;
+            }
+
+            if (trigger == Trigger.TargetDeath)
+            {
+                Assert.That(fixture.Pool.ActiveProjectiles, Is.Empty);
+                fixture.State.TargetRx.Value = nextTarget;
+            }
+
+            yield return WaitFor(() => fixture.Pool.ActiveProjectiles.Count == 1, $"{trigger}: следующая атака");
+            Assert.That(fixture.Fabric.Requests.Count, Is.EqualTo(2));
+            Assert.That(fixture.Fabric.Requests[1].Fired, Is.True);
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator CollisionDamagesOnceAndRejectsStaleReturnAfterCoreReusesInstance()
+    {
+        using var fixture = new PoolFixture();
+        fixture.Resources.Succeed(fixture.Prefab);
+        var firstShot = fixture.Pool.SpawnAsync(Shot, () => (Vector3.zero, Vector3.forward), default);
+        yield return WaitFor(() => firstShot.GetAwaiter().IsCompleted, "готовность Core и первый выстрел");
+        Assert.That(firstShot.GetAwaiter().GetResult(), Is.True);
+        var first = fixture.Pool.ActiveProjectiles.Single();
+        var instance = fixture.ActiveInstance();
+        var enemies = new EnemyProvider();
+        var enemy = new EnemyStub(Vector3.zero);
+        enemies.AddEnemy(enemy);
+        var vfx = new RecordingVfx();
+        using var rectangles = new RectanglesProvider(enemies, fixture.State);
+        using var damage = new DamageSystem(fixture.State);
+        var returnedDuringDamage = true;
+        enemy.Damaged = () => returnedDuringDamage = fixture.Pool.TryFinish(first, null);
+        using (var collisions = new ProjectilesCollisionSystem(rectangles, new ProjectileDamageSystem(damage), vfx, fixture.Pool))
+        {
+            yield return WaitFor(() => vfx.Count == 1, "попадание и эффект");
+            yield return null;
+            Assert.That(enemy.HitCount, Is.EqualTo(1));
+            Assert.That(enemy.Health, Is.EqualTo(100f - Shot.Damage));
+            Assert.That(vfx.Count, Is.EqualTo(1));
+        }
+
+        Assert.That(returnedDuringDamage, Is.False);
+        Assert.That(fixture.Pool.TryFinish(first, null), Is.False);
+        var next = new RangeAttackModel("next", 27f, 1f, 10f, 9f, "next_hit");
+        var start = Vector3.right * 3;
+        var reused = fixture.Pool.SpawnAsync(next, () => (start, start + Vector3.forward), default);
+        Assert.That(reused.GetAwaiter().IsCompleted, Is.True);
+        Assert.That(reused.GetAwaiter().GetResult(), Is.True);
+        var second = fixture.Pool.ActiveProjectiles.Single();
+        Assert.That(fixture.ActiveInstance(), Is.SameAs(instance));
+        Assert.That(second, Is.Not.SameAs(first));
+        Assert.That(second.Damage, Is.EqualTo(next.Damage));
+        Assert.That(second.DestroyVfxId, Is.EqualTo(next.DestroyVfx));
+        Assert.That(second.Position, Is.EqualTo(start));
+        Assert.That(instance.Speed, Is.EqualTo(next.ProjectileSpeed));
+        Assert.That(fixture.Pool.TryFinish(first, _ => Assert.Fail("Вызван обработчик старой активации")), Is.False);
+        Assert.That(fixture.Pool.ActiveProjectiles.Single(), Is.SameAs(second));
+        Assert.Throws<InvalidOperationException>(() => fixture.Pool.TryFinish(second, _ => throw new InvalidOperationException()));
+        Assert.That(fixture.Pool.TryFinish(second, null), Is.False);
+        Assert.That(instance.gameObject.activeSelf, Is.False);
+    }
+
+    [UnityTest]
+    public IEnumerator FailedCoreWarmupCanBeRetried()
+    {
+        using var fixture = new PoolFixture();
+        var failed = fixture.Pool.SpawnAsync(Shot, () => (Vector3.zero, Vector3.forward), default);
+        var failedLifetime = fixture.Resources.CurrentLifetime;
+        const string message = "Проверочный сбой загрузки снаряда";
+        LogAssert.Expect(LogType.Exception, new Regex(message));
+        fixture.Resources.Fail(new InvalidOperationException(message));
+        yield return WaitFor(() => failed.GetAwaiter().IsCompleted, "ошибка первого прогрева");
+        Assert.Throws<InvalidOperationException>(() => failed.GetAwaiter().GetResult());
+        Assert.That(failedLifetime.IsOngoing, Is.False);
+        Assert.That(fixture.Pool.ActiveProjectiles, Is.Empty);
+
+        var retried = fixture.Pool.SpawnAsync(Shot, () => (Vector3.zero, Vector3.forward), default);
+        Assert.That(fixture.Resources.CurrentLifetime, Is.Not.SameAs(failedLifetime));
+        fixture.Resources.Succeed(fixture.Prefab);
+        yield return WaitFor(() => retried.GetAwaiter().IsCompleted, "повторный прогрев Core");
+        Assert.That(retried.GetAwaiter().GetResult(), Is.True);
+        Assert.That(fixture.Pool.ActiveProjectiles.Count, Is.EqualTo(1));
+    }
+
+    [UnityTest]
+    public IEnumerator DefendDirectEntryCreatesOneLocalHeroAndIssuesProjectile()
+    {
+        var scene = SceneManager.GetActiveScene();
+        Assert.That(scene.path, Is.EqualTo(DefendPath));
+        var context = Object.FindObjectsByType<SceneContext>()
+            .Single(item => item.gameObject.scene == scene);
+        var holder = context.Container.Resolve<IHeroHolder>();
+        yield return WaitFor(() => holder.HeroRx.Value != null, "локальный герой Defend");
+
+        var hero = holder.HeroRx.Value;
+        Assert.That(hero.Id, Is.EqualTo(Constants.Hero.Id.DefendHero));
+        var provider = context.Container.Resolve<IProjectilesProvider>();
+        var fabric = context.Container.Resolve<IProjectileFabric>();
+        Assert.That(fabric, Is.SameAs(provider));
+        var start = hero.WeaponShootPoint.position;
+        var fired = fabric.SpawnAsync((RangeAttackModel)hero.HeroAttackModel, () => (start, start + Vector3.forward), default);
+        yield return WaitFor(() => fired.GetAwaiter().IsCompleted, "сценический пул Defend");
+        Assert.That(fired.GetAwaiter().GetResult(), Is.True);
+        Assert.That(provider.TryFinish(provider.ActiveProjectiles.Single(), null), Is.True);
+        var heroes = Object.FindObjectsByType<Hero>(FindObjectsInactive.Include)
+            .Where(item => item.gameObject.scene == scene);
+        Assert.That(heroes.Single(), Is.SameAs(hero));
+    }
+
+    private static IEnumerator WaitFor(Func<bool> condition, string step)
+    {
+        var deadline = Time.realtimeSinceStartupAsDouble + 15d;
+        while (!condition())
+        {
+            Assert.That(Time.realtimeSinceStartupAsDouble, Is.LessThan(deadline), step);
+            yield return null;
+        }
+    }
+
+    private enum Trigger { Pause, ChangeTarget, TargetDeath, Exit }
+
+    private sealed class PoolFixture : IDisposable
+    {
+        public readonly GameObject Prefab = new("Bullet source");
+        public readonly GameObject Root = new("Projectile test root");
+        public readonly Lifetime Lifetime = new();
+        public readonly EventBus Events = new();
+        public readonly ControlledResources Resources = new();
+        public readonly ObservedCombat State = new();
+        public readonly BattleRun Run;
+        public readonly RecordingFabric Fabric;
+        public readonly ProjectilesProvider Pool;
+
+        public PoolFixture()
+        {
+            Prefab.AddComponent<Projectile>();
+            State.HeroRx.Value = new HeroStub(Root.transform);
+            Run = new BattleRun(new SpecSource(), Events);
+            Pool = new ProjectilesProvider(new DiContainer(), Resources, Lifetime, new AssetReference("test"), Root.transform);
+            Fabric = new RecordingFabric(Pool);
+        }
+
+        public HeroAttackService StartAttack() => new(State, State, Fabric, Lifetime, Events, Run);
+
+        public Projectile ActiveInstance() => Root.GetComponentsInChildren<Projectile>().Single();
+
+        public void Dispose()
+        {
+            Pool.Dispose();
+            Run.Dispose();
+            Events.Dispose();
+            Lifetime.Dispose();
+            State.HeroRx.Dispose();
+            State.TargetRx.Dispose();
+            Object.Destroy(Root);
+            Object.Destroy(Prefab);
+        }
+    }
+
+    private sealed class SpecSource : ILevelRunSpecSource
+    {
+        public LevelRunSpec TakeSpec() => new("projectile-test", 120);
+    }
+
+    private sealed class ObservedCombat : IHeroHolder, IPlayerTargetObserver
+    {
+        public ReactiveProperty<IHero> HeroRx { get; } = new();
+        public ReactiveProperty<IEnemy> TargetRx { get; } = new();
+        public void HeroDie() => HeroRx.Value = null;
+    }
+
+    private sealed class RecordingFabric : IProjectileFabric
+    {
+        private readonly IProjectileFabric _inner;
+        public List<Request> Requests { get; } = new();
+
+        public RecordingFabric(IProjectileFabric inner) => _inner = inner;
+
+        public async UniTask<bool> SpawnAsync(
+            RangeAttackModel model,
+            Func<(Vector3 Start, Vector3 End)?> getShot,
+            CancellationToken token)
+        {
+            var request = new Request { Token = token };
+            Requests.Add(request);
+            try
+            {
+                request.Fired = await _inner.SpawnAsync(model, getShot, token);
+                return request.Fired;
+            }
+            finally
+            {
+                request.Completed = true;
+            }
+        }
+
+        public sealed class Request
+        {
+            public CancellationToken Token;
+            public bool Fired;
+            public bool Completed;
+        }
+    }
+
+    private sealed class ControlledResources : IResourceLoadService
+    {
+        private UniTaskCompletionSource<GameObject> _source;
+        public ILifetime CurrentLifetime { get; private set; }
+
+        public void Succeed(GameObject value) => _source.TrySetResult(value);
+        public void Fail(Exception error) => _source.TrySetException(error);
+
+        public async UniTask<T> LoadAsync<T>(AssetReference assetReference, ILifetime lifetime)
+        {
+            CurrentLifetime = lifetime;
+            _source = new UniTaskCompletionSource<GameObject>();
+            return (T)(object)await _source.Task;
+        }
+
+        public UniTask<T> LoadAsync<T>(string key, ILifetime lifetime) => throw new NotSupportedException();
+        public UniTask<T> LoadWithComponentAsync<T>(AssetReference reference, ILifetime lifetime) where T : Component => throw new NotSupportedException();
+        public UniTask<T> LoadWithComponentAsync<T>(string key, ILifetime lifetime) where T : Component => throw new NotSupportedException();
+        public UniTask<T> LoadAndReleaseAsync<T>(string key) => throw new NotSupportedException();
+        public UniTask<T> LoadAndReleaseAsync<T>(AssetReference reference) => throw new NotSupportedException();
+    }
+
+    private sealed class HeroStub : IHero
+    {
+        public HeroStub(Transform transform) => Transform = transform;
+        public string Id => "hero";
+        public float Speed => 0f;
+        public float Health => 100f;
+        public bool IsDead => false;
+        public Vector3 Position => Transform.position;
+        public Transform Transform { get; }
+        public Transform WeaponShootPoint => Transform;
+        public IHeroModel Model => null;
+        public IAttackModel HeroAttackModel => Shot;
+        public event Action LethalDamageTaken { add { } remove { } }
+        public void Initialize(IHeroModel model, IAttackModel attackModel) => throw new NotSupportedException();
+        public void Move(Vector3 direction) => throw new NotSupportedException();
+        public void Rotate(Vector3 direction) => throw new NotSupportedException();
+        public void TakeDamage(float damage) => throw new NotSupportedException();
+        public void Heal(float amount) => throw new NotSupportedException();
+        public UniTask Die() => throw new NotSupportedException();
+        public UniTask AttackPrepare() => UniTask.CompletedTask;
+        public UniTask Attack() => UniTask.WaitUntilCanceled(Transform.GetCancellationTokenOnDestroy());
+    }
+
+    private sealed class EnemyStub : IEnemy
+    {
+        public EnemyStub(Vector3 position) => Position = position;
+        public string Id => "enemy";
+        public Vector3 Position { get; }
+        public float Health { get; private set; } = 100f;
+        public int HitCount { get; private set; }
+        public Action Damaged;
+        public bool IsDead { get; private set; }
+        public bool IsAttack => false;
+        public bool Active => !IsDead;
+        public IEnemyModel Model => null;
+        public IAttackModel EnemyAttackModel => null;
+        public void Initialize(IEnemyModel model, IAttackModel attackModel) => throw new NotSupportedException();
+        public void ReInitialize() => throw new NotSupportedException();
+        public void Move(Vector3 offset) => throw new NotSupportedException();
+        public void MoveTo(Vector3 position) => throw new NotSupportedException();
+        public void Rotate(Vector3 direction) => throw new NotSupportedException();
+        public void Heal(float amount) => throw new NotSupportedException();
+        public UniTask AttackPrepare() => throw new NotSupportedException();
+        public UniTask Attack() => throw new NotSupportedException();
+
+        public void TakeDamage(float damage)
+        {
+            Health -= damage;
+            HitCount++;
+            Damaged?.Invoke();
+        }
+
+        public UniTask Die()
+        {
+            IsDead = true;
+            return UniTask.CompletedTask;
+        }
+    }
+
+    private sealed class RecordingVfx : IVfxService
+    {
+        public int Count { get; private set; }
+
+        public async UniTaskVoid ShowVfx(string id, Vector3 position)
+        {
+            Count++;
+            await UniTask.CompletedTask;
+        }
+    }
+}
+#endif

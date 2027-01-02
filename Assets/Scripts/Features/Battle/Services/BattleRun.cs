@@ -1,4 +1,5 @@
 using System;
+using Core.Events.Interfaces;
 using Features.Battle.Data.Models;
 using Features.Battle.Interfaces;
 using Features.Levels.Data.Models;
@@ -11,6 +12,7 @@ namespace Features.Battle.Services
     /// <inheritdoc cref="IBattleRun"/>
     public sealed class BattleRun : IBattleRun, ITickable, IDisposable
     {
+        private readonly IEventBus _events;
         private int? _expiryFrame;
 
         /// <inheritdoc/>
@@ -25,13 +27,11 @@ namespace Features.Battle.Services
         /// <inheritdoc/>
         public bool IsLeaving { get; private set; }
 
-        /// <inheritdoc/>
-        public event Action<BattleResult> BattleFinished;
-
         /// <summary>Забирает параметры попытки при сборке сцены.</summary>
-        public BattleRun(ILevelRunSpecSource specSource)
+        public BattleRun(ILevelRunSpecSource specSource, IEventBus events)
         {
             Spec = specSource.TakeSpec();
+            _events = events;
         }
 
         /// <inheritdoc/>
@@ -71,11 +71,11 @@ namespace Features.Battle.Services
             }
         }
 
-        /// <summary>Завершает жизнь попытки и освобождает её подписчиков.</summary>
+        /// <summary>Фиксирует уход при выгрузке сцены без публикации события.</summary>
         public void Dispose()
         {
-            BattleFinished = null;
-            RequestExit();
+            IsLeaving = true;
+            Result ??= new BattleResult(Spec.RunId, BattleOutcome.Quit);
         }
 
         private bool IsAfterExpiryFrame(int frame)
@@ -91,7 +91,7 @@ namespace Features.Battle.Services
             }
 
             Result = new BattleResult(Spec.RunId, outcome);
-            BattleFinished?.Invoke(Result);
+            _events.Publish(Result);
         }
     }
 }

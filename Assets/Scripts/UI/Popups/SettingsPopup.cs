@@ -14,34 +14,20 @@ namespace UI.Popups
         [SerializeField, RequiredReference]
         private Button _menuButton;
 
+        private Action _resume;
         private Action _toMenu;
-        private Func<bool> _canClose;
 
         /// <inheritdoc/>
-        public void Bind(Action resume, Action toMenu, Func<bool> canClose)
+        public void Bind(Action resume, Action toMenu)
         {
-            OnClose += resume;
+            _resume = resume;
             _toMenu = toMenu;
-            _canClose = canClose;
         }
 
         private void Awake()
         {
-            _resumeButton.onClick.AddListener(Resume);
-            _menuButton.onClick.AddListener(ToMenu);
-        }
-
-        private void Resume()
-        {
-            if (_canClose?.Invoke() != false)
-            {
-                Close();
-            }
-        }
-
-        private void ToMenu()
-        {
-            _toMenu?.Invoke();
+            _resumeButton.onClick.AddListener(() => _resume?.Invoke());
+            _menuButton.onClick.AddListener(() => _toMenu?.Invoke());
         }
     }
 }

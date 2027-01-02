@@ -1,10 +1,11 @@
 using System;
+using Core.ScreenManager.Interfaces;
 
 namespace UI.Interfaces.Popups
 {
-    public interface ISettingsPopup : IPopupBase
+    public interface ISettingsPopup : IBaseScreen
     {
-        /// <summary>Связывает действия окна и проверку возможности его закрыть с текущей сценой.</summary>
-        void Bind(Action resume, Action toMenu, Func<bool> canClose);
+        /// <summary>Связывает кнопки окна с явным продолжением боя и выходом в меню.</summary>
+        void Bind(Action resume, Action toMenu);
     }
 }

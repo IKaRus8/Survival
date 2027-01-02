@@ -1,20 +1,20 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using Core.ResourceLoader.Interfaces;
 using Cysharp.Threading.Tasks;
-using Logic.Interfaces.Services;
 using Logic.Interfaces.Services.Level;
 using Logic.Interfaces.Unity;
 using Logic.Unity.Grid;
-using R3;
 using UnityEngine;
 using Utilities.Extensions;
-using Object = UnityEngine.Object;
+using Zenject;
 
 namespace Logic.Services.Level.Survival.Grid
 {
-    public class GridSystem : IGridSystem, IDisposable
+    public class GridSystem : IGridSystem, IInitializable, IDisposable
     {
         private const string GridPlaneKey = "grid_plane";
         private const float Offset = 5f;
@@ -22,208 +22,118 @@ namespace Logic.Services.Level.Survival.Grid
         private const int HalfGridSize = GridSize / 2;
         private const float ViewDistance = HalfGridSize * Offset;
 
-        private readonly List<IGridElement> _grid;
-        private readonly IAssetService _assetService;
-        private readonly CompositeDisposable _disposables;
-        private readonly Transform _parentTransform;
+        private readonly LevelPrefabCache _prefabs;
+        private readonly ILevelSceneObjectContainer _sceneObjects;
+        private readonly IInstantiator _instantiator;
+        private readonly CancellationToken _sceneCancellation;
+        private readonly List<IGridElement> _grid = new();
 
-        private Transform _playerTransform;
-        private GridElement _gridElementPrefab;
         private Vector3 _centerPosition;
+        private Vector3 _requestedCenter;
+        private bool _building;
         private bool _disposed;
-
-        private bool CanBuild => !_disposed && _parentTransform != null;
 
         public IReadOnlyCollection<IGridElement> Grid => _grid;
 
         public GridSystem(
-            IAssetService assetService,
-            ILevelSceneObjectContainer objectContainer)
+            LevelPrefabCache prefabs,
+            ILevelSceneObjectContainer sceneObjects,
+            IInstantiator instantiator,
+            ILifetime sceneLifetime)
         {
-            _assetService = assetService;
-            _parentTransform = objectContainer.GridParent.transform;
-
-            _disposables = new CompositeDisposable();
-            _grid = new List<IGridElement>();
-
-            CreateStartField().Forget();
+            _prefabs = prefabs;
+            _sceneObjects = sceneObjects;
+            _instantiator = instantiator;
+            _sceneCancellation = sceneLifetime.CancellationToken;
         }
+
+        void IInitializable.Initialize() => EnsureGrid();
 
         public IGridElement GetRandomGridPlaneWithOutHero()
         {
-            return _grid.Shake().FirstOrDefault(g => g.Position != _centerPosition);
+            EnsureGrid();
+            return _prefabs.IsCurrent ? _grid.Shake().FirstOrDefault(g => g.Position != _centerPosition) : null;
         }
 
         public void ReplaceGridAround(Vector3 position)
         {
-            if (_centerPosition == position)
-            {
-                return;
-            }
-            
-            CreateLevelGrid(position).Forget();
+            _requestedCenter = position;
+            EnsureGrid();
         }
 
-        public IEnumerator<IGridElement> GetEnumerator()
+        private void EnsureGrid()
         {
-            foreach (var element in Grid)
+            if (!_disposed && !_building && _prefabs.IsCurrent &&
+                (_grid.Count == 0 || _centerPosition != _requestedCenter))
             {
-                yield return element;
+                BuildGrid().Forget();
             }
         }
 
-        private async UniTaskVoid CreateStartField()
+        private async UniTask BuildGrid()
         {
-            if (!CanBuild)
+            _building = true;
+            try
             {
-                return;
-            }
+                var prefab = await _prefabs.LoadAsync(GridPlaneKey, _sceneCancellation);
+                var parent = _sceneObjects.GridParent;
+                _prefabs.EnsureCanInstantiate(parent, _sceneCancellation);
 
-            var prefab = await _assetService.LoadWithComponent<GridElement>(GridPlaneKey);
-            if (!CanBuild)
-            {
-                return;
-            }
-
-            _gridElementPrefab = prefab;
-            await CreateLevelGrid(Vector3.zero);
-        }
-
-        private async UniTask CreateLevelGrid(Vector3 startPosition)
-        {
-            if (!CanBuild)
-            {
-                return;
-            }
-
-            _centerPosition = startPosition;
-
-            var offsetList = GenerateGridOffsets();
-
-            foreach (var offset in offsetList)
-            {
-                if (!CanBuild)
+                do
                 {
-                    return;
+                    _centerPosition = _requestedCenter;
+                    await FillGridAround(prefab, parent);
                 }
-
-                var isEmpty = IsEmptyPosition(offset);
-
-                if (!isEmpty)
-                {
-                    continue;
-                }
-
-                var newGrid = await GetGridElement();
-                if (!CanBuild)
-                {
-                    return;
-                }
-
-                newGrid.SetPosition(offset);
-
-                _grid.Add(newGrid);
+                while (!_disposed && _prefabs.IsCurrent && _centerPosition != _requestedCenter);
+            }
+            finally
+            {
+                _building = false;
             }
         }
 
-        private async UniTask<IGridElement> GetGridElement()
+        private async UniTask FillGridAround(GameObject prefab, Transform parent)
         {
-            var newGridElement = GetWrongGridElement();
-
-            if (newGridElement != null)
-            {
-                return newGridElement;
-            }
-
-            newGridElement = await CreateGridElement();
-
-            return newGridElement;
-        }
-
-        private async UniTask<IGridElement> CreateGridElement()
-        {
-            var elements = await Object.InstantiateAsync(_gridElementPrefab, _parentTransform);
-
-            if (!CanBuild)
-            {
-                if (elements != null)
-                {
-                    foreach (var element in elements)
-                    {
-                        if (element != null)
-                        {
-                            Object.Destroy(element.gameObject);
-                        }
-                    }
-                }
-                return null;
-            }
-
-            if (elements.IsNullOrEmpty() || elements[0] == null)
-            {
-                throw new InvalidOperationException("Could not instantiate grid element");
-            }
-
-            return elements[0];
-        }
-
-        private bool IsEmptyPosition(Vector3 targetPosition)
-        {
-            foreach (var gridElement in this)
-            {
-                if (gridElement.Position == targetPosition)
-                {
-                    return false;
-                }
-            }
-
-            return true;
-        }
-
-        private IGridElement GetWrongGridElement()
-        {
-            foreach (var gridElement in this)
-            {
-                var distance = Vector3.Distance(_centerPosition, gridElement.Position);
-
-                if (distance > ViewDistance)
-                {
-                    return gridElement;
-                }
-            }
-
-            return null;
-        }
-
-        private List<Vector3> GenerateGridOffsets()
-        {
-            var offsetList = new List<Vector3>();
-
             for (var x = 0; x < GridSize; x++)
             {
                 for (var z = 0; z < GridSize; z++)
                 {
-                    var xOffset = (x - HalfGridSize) * Offset;
-                    var zOffset = (z - HalfGridSize) * Offset;
-                    
-                    var offset = _centerPosition + new Vector3(xOffset, 0, zOffset);
+                    if (_disposed)
+                    {
+                        return;
+                    }
 
-                    offsetList.Add(offset);
+                    _prefabs.EnsureCanInstantiate(parent, _sceneCancellation);
+                    var position = _centerPosition + new Vector3((x - HalfGridSize) * Offset, 0f, (z - HalfGridSize) * Offset);
+                    if (_grid.Any(candidate => candidate.Position == position))
+                    {
+                        continue;
+                    }
+
+                    var element = _grid.FirstOrDefault(candidate =>
+                        Vector3.Distance(_centerPosition, candidate.Position) > ViewDistance);
+                    if (element != null)
+                    {
+                        element.SetPosition(position);
+                        continue;
+                    }
+
+                    var tile = _instantiator.InstantiatePrefabForComponent<GridElement>(
+                        prefab, position, prefab.transform.rotation, parent);
+                    tile.SetPosition(position);
+                    _grid.Add(tile);
+                    await UniTask.Yield(PlayerLoopTiming.Update, _sceneCancellation);
                 }
             }
-
-            return offsetList;
         }
 
-        IEnumerator IEnumerable.GetEnumerator()
-        {
-            return GetEnumerator();
-        }
+        public IEnumerator<IGridElement> GetEnumerator() => _grid.GetEnumerator();
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
         public void Dispose()
         {
             _disposed = true;
-            _disposables?.Dispose();
         }
     }
 }
