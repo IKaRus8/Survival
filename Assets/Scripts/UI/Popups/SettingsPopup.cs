@@ -1,10 +1,8 @@
-using Cysharp.Threading.Tasks;
-using Logic.Interfaces.Services;
+using System;
 using Utilities;
 using UI.Interfaces.Popups;
 using UnityEngine;
 using UnityEngine.UI;
-using Zenject;
 
 namespace UI.Popups
 {
@@ -12,18 +10,21 @@ namespace UI.Popups
     {
         [SerializeField, RequiredReference]
         private Button _resumeButton;
-        
+
         [SerializeField, RequiredReference]
         private Button _menuButton;
 
-        private ISceneLoader _sceneLoader;
+        private Action _toMenu;
+        private Func<bool> _canClose;
 
-        [Inject]
-        private void Construct(ISceneLoader sceneLoader)
+        /// <inheritdoc/>
+        public void Bind(Action resume, Action toMenu, Func<bool> canClose)
         {
-            _sceneLoader = sceneLoader;
+            OnClose += resume;
+            _toMenu = toMenu;
+            _canClose = canClose;
         }
-        
+
         private void Awake()
         {
             _resumeButton.onClick.AddListener(Resume);
@@ -32,12 +33,15 @@ namespace UI.Popups
 
         private void Resume()
         {
-            Close();
+            if (_canClose?.Invoke() != false)
+            {
+                Close();
+            }
         }
 
         private void ToMenu()
         {
-            _sceneLoader.LoadMenuSceneAsync().Forget();
+            _toMenu?.Invoke();
         }
     }
 }

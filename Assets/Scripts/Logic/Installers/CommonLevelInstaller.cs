@@ -1,4 +1,3 @@
-using Logic.Interfaces.Presenters;
 using Logic.Interfaces.Providers.Level;
 using Logic.Interfaces.Providers.Level.Enemies;
 using Logic.Interfaces.Providers.Level.Hero;
@@ -42,6 +41,7 @@ namespace Logic.Installers
             Container.Bind<IProjectileFabric>().To<ProjectileFabric>().AsTransient();
             Container.Bind<IProjectileDamageSystem>().To<ProjectileDamageSystem>().AsTransient();
             Container.Bind<IPauseService>().To<PauseService>().AsSingle();
+            Container.Bind<LevelMenuExit>().AsSingle();
             Container.Bind<IVfxService>().To<VfxService>().AsSingle();
             Container.Bind<IEnemyFactory>().To<EnemyFactory>().AsTransient();
             Container.BindInterfacesTo<ProjectilesCollisionSystem>().AsSingle().NonLazy();
@@ -56,8 +56,8 @@ namespace Logic.Installers
             Container.Bind<IAttackModelsProvider>().To<AttackModelsProvider>().AsSingle();
 
             //Presenters
-            Container.Bind<IGameEndedPopupPresenter>().To<GameEndedPopupPresenter>().AsSingle();
-            Container.Bind<ISettingsPopupPresenter>().To<SettingsPopupPresenter>().AsSingle();
+            Container.BindInterfacesTo<GameEndedPopupPresenter>().AsSingle();
+            Container.BindInterfacesTo<SettingsPopupPresenter>().AsSingle();
         }
     }
 }

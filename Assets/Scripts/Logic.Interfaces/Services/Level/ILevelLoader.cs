@@ -1,11 +1,10 @@
 using Cysharp.Threading.Tasks;
-using Logic.RuntimeData;
 
 namespace Logic.Interfaces.Services.Level
 {
     public interface ILevelLoader
     {
+        /// <summary>Загружает Survival с новой спецификацией. Повтор во время загрузки пропускается.</summary>
         UniTask LoadLevel();
-        UniTask LoadLevel(LevelParameters parameters);
     }
 }

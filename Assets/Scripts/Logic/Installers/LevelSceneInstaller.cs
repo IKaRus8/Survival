@@ -1,4 +1,5 @@
 using Data.Interfaces.Constants;
+using Features.Battle.Services;
 using Logic.Interfaces.Providers.Level;
 using Logic.Interfaces.Providers.Level.Enemies;
 using Logic.Interfaces.Services;
@@ -51,8 +52,8 @@ namespace Logic.Installers
             Container.BindInterfacesTo<EnemyCollisionSystem>().AsSingle().NonLazy();
             Container.Bind<IEnemySpawnSettingsProvider>().To<EnemySpawnSettingsProvider>().AsSingle()
                 .WithArguments(Constants.Settings.Spawn.LevelSpawnSettings);
-            Container.Bind<LevelTimer>().AsSingle().NonLazy();
-            Container.Bind<IGameOverService>().To<GameOverService>().AsTransient();
+            Container.BindInterfacesTo<BattleRun>().AsSingle().NonLazy();
+            Container.BindInterfacesAndSelfTo<LevelTimer>().AsSingle().NonLazy();
             Container.BindInterfacesTo<OrbSystem>().AsSingle().NonLazy();
             Container.Bind<IOrbSpawner>().To<OrbSpawner>().AsTransient();
             Container.BindInterfacesTo<OrbTaker>().AsSingle().NonLazy();
