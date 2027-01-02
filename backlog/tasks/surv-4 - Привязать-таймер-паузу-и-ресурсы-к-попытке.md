@@ -4,7 +4,7 @@ title: Привязать таймер, паузу и ресурсы к попы
 status: ToDo
 assignee: []
 created_date: '2026-12-30T16:07:00Z'
-updated_date: '2026-12-30T20:25:00Z'
+updated_date: '2027-01-02T08:52:00Z'
 labels: []
 dependencies:
   - SURV-3
@@ -13,8 +13,8 @@ references:
   - Assets/Scripts/Logic/Services/TimerService.cs
   - Assets/Scripts/Logic/Services/Level/LevelTimer.cs
   - Assets/Scripts/Logic/Services/Level/PauseService.cs
-  - Assets/Scripts/Logic/Services/AssetService.cs
   - Assets/Scripts/Logic/Services/SceneLoader.cs
+  - Assets/Scripts/Logic/Services/Level/LevelPrefabCache.cs
 documentation:
   - docs/project-architecture.md
 priority: high
@@ -29,7 +29,7 @@ ordinal: 4000
 
 ## Решение до реализации
 
-Согласуй с владельцем, должен ли таймер продолжать отсчёт в Settings. Зафиксируй, как принятое правило влияет на окончание боя при открытом окне.
+С открытием Settings таймер останавливается до явного Resume. После Resume отсчёт идёт с сохранённого остатка. Время паузы не приближает победу. Если исход уже определён или игрок уходит в меню, закрытие окна не возобновляет бой.
 
 ## Проверка
 

@@ -1,41 +1,41 @@
-using System;
 using System.Collections.Generic;
 using System.Linq;
+using Core.Events.Interfaces;
+using Core.ResourceLoader.Interfaces;
+using Cysharp.Threading.Tasks;
 using Data.Models;
 using Logic.Interfaces.Providers.Level;
 using Logic.Interfaces.Services;
-using Logic.Interfaces.Services.Level.Enemy;
-using Logic.Interfaces.Unity.Enemy;
-using R3;
+using Logic.Services.Level.Enemy;
 using UnityEngine;
 using Utilities.Extensions;
 
 namespace Logic.Services.Level
 {
-    public class OrbSystem : IDisposable
+    public class OrbSystem
     {
         private const int MaxAttempts = 10;
         
         private readonly OrbSpawnConfig _config;
-        private readonly IDisposable _disposable;
         private readonly Queue<string> _spawnAttempts;
         private readonly System.Random _random;
         private readonly IOrbSpawner _orbSpawner;
 
         public OrbSystem(
             IOrbSpawnConfigProvider configProvider,
-            IEnemyDeathObserver enemyDeathObserver,
-            IOrbSpawner orbSpawner)
+            IEventBus events,
+            IOrbSpawner orbSpawner,
+            ILifetime lifetime)
         {
             _orbSpawner = orbSpawner;
             _config = configProvider.Config;
             _spawnAttempts = new Queue<string>();
             _random = new System.Random();
 
-            _disposable = enemyDeathObserver.EnemyDeadRx.Subscribe(OnEnemyDead);
+            events.Subscribe<EnemyDied>(OnEnemyDead, lifetime);
         }
 
-        private void OnEnemyDead(IEnemy enemy)
+        private void OnEnemyDead(EnemyDied enemy)
         {
             var orbId = ChooseOrb();
             
@@ -87,21 +87,7 @@ namespace Logic.Services.Level
         {
             Debug.Log($"[OrbSystem] Spawned orb: {id}");
             
-            _orbSpawner.SpawnOrb(id, position);
-        }
-
-        // Опционально: метод для теста выпадений
-        public void Simulate(int count = 1000)
-        {
-            for (var i = 0; i < count; i++)
-            {
-                OnEnemyDead(null);
-            }
-        }
-
-        public void Dispose()
-        {
-            _disposable?.Dispose();
+            _orbSpawner.SpawnOrb(id, position).Forget();
         }
     }
 }

@@ -4,7 +4,7 @@ title: Проверить миграцию Survival целиком
 status: ToDo
 assignee: []
 created_date: '2026-12-30T16:07:00Z'
-updated_date: '2026-12-30T19:48:00Z'
+updated_date: '2027-01-02T08:45:00Z'
 labels: []
 dependencies:
   - SURV-8
@@ -12,6 +12,8 @@ references:
   - ProjectSettings/ProjectVersion.txt
   - ProjectSettings/EditorBuildSettings.asset
   - Assets/AddressableAssetsData/AssetGroups
+  - docs/survival-baseline.md
+  - Assets/Scripts/Editor
 documentation:
   - docs/project-architecture.md
 priority: medium
@@ -35,4 +37,5 @@ ordinal: 9000
 - [ ] #2 Проверены оба исхода боя, конфликт исходов по принятому приоритету, пауза, пул, сферы, выход в меню и две повторные попытки через штатный маршрут.
 - [ ] #3 Компиляция и сборка на согласованной платформе проходят. Нет новых ошибок в Console, Missing Script, разорванных ключей Addressables и наблюдаемых ресурсов прежней попытки.
 - [ ] #4 Документ архитектуры соответствует итоговым владельцам, контрактам и графу сборок. Остаточные подтверждённые находки оформлены по правилам рабочих файлов.
+- [ ] #5 После переноса на IkarGamesCore проверены две выгрузки с возвратом числа дескрипторов к исходному, выход при загрузке окна и префаба, жест джойстика при открытии Settings, однократная доставка событий и выдача снаряда в Defend.
 <!-- AC:END -->

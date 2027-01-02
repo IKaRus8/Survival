@@ -1,23 +1,27 @@
 using System;
-using UI.Interfaces.Popups;
+using Core.ScreenManager.Interfaces;
+using R3;
 using UnityEngine;
 
 namespace UI.Popups
 {
-    public abstract class PopupBase : MonoBehaviour, IPopupBase
+    public abstract class PopupBase : MonoBehaviour, IBaseScreen
     {
-        public event Action OnClose;
+        private Action _closed;
 
-        public void Show()
+        /// <inheritdoc/>
+        public IDisposable SubscribeClose(Action handler)
         {
-            
+            _closed += handler;
+            return Disposable.Create(() => _closed -= handler);
         }
 
+        /// <inheritdoc/>
         public void Close()
         {
-            OnClose?.Invoke();
-            
-            Destroy(gameObject);
+            var closed = _closed;
+            _closed = null;
+            closed?.Invoke();
         }
     }
 }

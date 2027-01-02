@@ -1,90 +1,110 @@
 using System;
-using System.Threading;
+using Core.Events.Interfaces;
+using Core.ResourceLoader.Interfaces;
+using Core.ScreenManager.Interfaces;
 using Cysharp.Threading.Tasks;
 using Data.Interfaces.Constants;
 using Features.Battle.Data.Models;
 using Features.Battle.Interfaces;
 using Logic.Interfaces.Presenters;
-using Logic.Interfaces.Services;
 using Logic.Interfaces.Services.Level;
 using Logic.Services.Level;
 using UI.Interfaces.Popups;
+using UnityEngine;
 using Zenject;
 
 namespace Logic.Presenters
 {
-    public class GameEndedPopupPresenter : IGameEndedPopupPresenter, IInitializable, IDisposable
+    public class GameEndedPopupPresenter : IGameEndedPopupPresenter, IInitializable
     {
-        private const string GameEndedPopupKey = "GameEndedPopup";
+        private static readonly ScreenDefinition<IGameEndedPopup> Screen = new("GameEndedPopup", ScreenKind.Popup);
 
-        private readonly IPopupSystem _popupSystem;
+        private readonly IScreenManager _screens;
         private readonly IPauseService _pauseService;
         private readonly LevelMenuExit _menuExit;
+        private readonly ISettingsPopupPresenter _settings;
+        private readonly IEventBus _events;
+        private readonly ILifetime _lifetime;
         private readonly IBattleRun _battleRun;
-        private readonly CancellationTokenSource _lifetime = new();
+        private bool _showRequested;
 
         public GameEndedPopupPresenter(
-            IPopupSystem popupSystem,
+            IScreenManager screens,
             IPauseService pauseService,
             LevelMenuExit menuExit,
+            ISettingsPopupPresenter settings,
+            IEventBus events,
+            ILifetime lifetime,
             [InjectOptional] IBattleRun battleRun)
         {
-            _popupSystem = popupSystem;
+            _screens = screens;
             _pauseService = pauseService;
             _menuExit = menuExit;
+            _settings = settings;
+            _events = events;
+            _lifetime = lifetime;
             _battleRun = battleRun;
         }
 
-        /// <summary>Подписывает окно результата на завершение сценической попытки Survival.</summary>
+        /// <summary>Подписывает сценический презентер на зафиксированный итог Survival.</summary>
         public void Initialize()
         {
             if (_battleRun != null)
-            {
-                _battleRun.BattleFinished += OnBattleFinished;
-            }
+                _events.Subscribe<BattleResult>(OnBattleFinished, _lifetime);
         }
 
-        public UniTask ShowPopup()
-        {
-            return ShowResult(null);
-        }
+        /// <inheritdoc/>
+        public UniTask ShowPopup() => _battleRun == null ? ShowResult(null) : UniTask.CompletedTask;
 
-        /// <summary>Отписывает презентер и отменяет ожидание показа после смерти.</summary>
-        public void Dispose()
+        private async UniTask ShowResult(BattleResult result)
         {
-            if (_battleRun != null)
+            if (_showRequested || !CanShow())
+                return;
+
+            _showRequested = true;
+            _settings.EndBattle(result?.Outcome ?? BattleOutcome.Defeat);
+            var token = _lifetime.CancellationToken;
+            if (result?.Outcome == BattleOutcome.Defeat &&
+                await UniTask.Delay(Constants.Hero.DeathAnimationMilliseconds, cancellationToken: token).SuppressCancellationThrow())
+                return;
+
+            if (!CanShow())
+                return;
+
+            try
             {
-                _battleRun.BattleFinished -= OnBattleFinished;
-            }
+                var popup = await _screens.ShowAsync(Screen, token);
+                if (!CanShow())
+                {
+                    popup?.Close();
+                    return;
+                }
 
-            _lifetime.Cancel();
-            _lifetime.Dispose();
+                popup?.Bind(result, BackToMenu);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception exception)
+            {
+                if (!CanShow())
+                    return;
+
+                Debug.LogException(exception);
+                BackToMenu();
+            }
         }
 
         private void OnBattleFinished(BattleResult result)
         {
             _pauseService.Pause();
-            if (result.Outcome != BattleOutcome.Quit)
-            {
+            if (result.Outcome == BattleOutcome.Quit)
+                _settings.EndBattle(result.Outcome);
+            else
                 ShowResult(result).Forget();
-            }
         }
 
-        private async UniTask ShowResult(BattleResult result)
-        {
-            if (result?.Outcome == BattleOutcome.Defeat)
-            {
-                await UniTask.Delay(Constants.Hero.DeathAnimationMilliseconds, cancellationToken: _lifetime.Token);
-            }
-
-            var popup = await _popupSystem.ShowPopup<IGameEndedPopup>(GameEndedPopupKey, CanShow);
-            popup?.Bind(result, BackToMenu);
-        }
-
-        private bool CanShow()
-        {
-            return !_lifetime.IsCancellationRequested && _battleRun?.IsLeaving != true;
-        }
+        private bool CanShow() => _lifetime.IsOngoing && _battleRun?.IsLeaving != true;
 
         private void BackToMenu()
         {

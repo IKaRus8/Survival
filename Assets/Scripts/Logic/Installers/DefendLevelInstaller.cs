@@ -1,19 +1,16 @@
-using System;
 using Assets.Scripts.Logic.Services.Level.Defend.Hero;
 using Data.Interfaces.Constants;
 using Logic.Interfaces.Providers.Level.Enemies;
-using Logic.Interfaces.Services;
 using Logic.Interfaces.Services.DefendLevel;
 using Logic.Interfaces.Services.Level.Hero;
 using Logic.Interfaces.Unity.Player;
 using Logic.Providers.Level;
 using Logic.Providers.Level.Enemies;
-using Logic.Services;
+using Logic.Providers.Level.Projectiles;
 using Logic.Services.Level.Defend;
-using Logic.Services.Level.Pools;
-using Logic.Unity.Projectiles;
 using Logic.Unity.SceneObjects;
 using UnityEngine;
+using UnityEngine.AddressableAssets;
 using Zenject;
 
 namespace Logic.Installers
@@ -23,7 +20,7 @@ namespace Logic.Installers
         [SerializeField]
         private Camera _camera;
         [SerializeField]
-        private GameObject _bulletPrefab;
+        private AssetReference _bulletPrefab;
         [SerializeField]
         private Transform _bulletsParent;
 
@@ -37,11 +34,7 @@ namespace Logic.Installers
             Container.Bind<IEnemySpawnPoints>().FromComponentInHierarchy().AsSingle();
 
             // Services
-            // Сценический сервис освобождает ресурс героя при выгрузке Defend.
-            Container.Bind(typeof(AssetService), typeof(IDisposable)).To<AssetService>().AsSingle();
-            Container.Bind<IAssetService>().To<AssetService>().FromResolve()
-                .WhenInjectedInto<DefendLevelHeroSpawner>();
-            Container.Bind<IHeroSpawner>().To<DefendLevelHeroSpawner>().AsTransient();
+            Container.Bind<IHeroSpawner>().To<DefendLevelHeroSpawner>().AsSingle();
             Container.BindInterfacesTo<DefendEnemyStatesObserver>().AsSingle().NonLazy();
             //Container.BindInterfacesTo<DefendEnemySpawner>().AsSingle().NonLazy();
             Container.BindInterfacesTo<DefendHeroDeathObserver>().AsSingle().NonLazy();
@@ -55,10 +48,8 @@ namespace Logic.Installers
             Container.BindInterfacesTo<RectanglesProvider>().AsSingle();
 
             // Pools
-            Container.BindMemoryPool<Projectile, ProjectilesPool>()
-                .WithInitialSize(10) // Начальный размер пула
-                .FromComponentInNewPrefab(_bulletPrefab) // Префаб пули
-                .UnderTransform(_bulletsParent);
+            Container.BindInterfacesTo<ProjectilesProvider>().AsSingle()
+                .WithArguments(_bulletPrefab, _bulletsParent);
 
             //Presenters
             

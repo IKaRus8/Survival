@@ -1,3 +1,4 @@
+using Core.ResourceLoader;
 using Data;
 using Data.Interfaces;
 using Logic.Interfaces.Services;
@@ -13,11 +14,10 @@ namespace Logic.Installers
         public override void InstallBindings()
         {
             // Services
-            Container.BindInterfacesTo<AssetService>().AsSingle();   
+            ResourceLoaderInstaller.Install(Container);
             Container.Bind<ISceneLoader>().To<SceneLoader>().AsSingle();
             Container.Bind<IGameEntities>().To<GameEntities>().AsSingle();
             Container.Bind<IGameSettings>().To<GameSettings>().AsSingle();
-            Container.Bind<IPopupSystem>().To<PopupSystem>().AsSingle();
             Container.Bind<ITimerService>().To<TimerService>().AsSingle();
             Container.BindInterfacesTo<LevelLoader>().AsSingle();
         }

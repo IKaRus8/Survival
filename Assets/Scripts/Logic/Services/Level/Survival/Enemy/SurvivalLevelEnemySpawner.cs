@@ -12,30 +12,20 @@ namespace Logic.Services.Level.Survival.Enemy
         private readonly IGridSystem _gridSystem;
 
         protected override string EnemyId => Constants.Enemy.Id.SimpleEnemy;
-        protected override string SpawnSettingsId => Constants.Settings.Spawn.LevelSpawnSettings;
 
         public SurvivalLevelEnemySpawner(
             IGridSystem gridSystem,
             IEnemySpawnSettingsProvider enemySpawnSettingsProvider,
             IEnemyFactory factory,
-            IEnemyModelsProvider enemyModelsProvider,
-            IAttackModelsProvider attackModelsProvider,
-            IEnemyProvider enemyProvider) 
-            : base(
-            enemySpawnSettingsProvider,
-            factory,
-            enemyModelsProvider,
-            attackModelsProvider,
-            enemyProvider)
+            IEnemyProvider enemyProvider)
+            : base(enemySpawnSettingsProvider, factory, enemyProvider)
         {
             _gridSystem = gridSystem;
         }
 
-        protected override Vector3 GetSpawnPosition()
+        protected override Vector3? GetSpawnPosition()
         {
-            var gridElementRectangle = _gridSystem.GetRandomGridPlaneWithOutHero().ElementRectangle;
-
-            return gridElementRectangle.RandomPosition;
+            return _gridSystem.GetRandomGridPlaneWithOutHero()?.ElementRectangle.RandomPosition;
         }
     }
 }

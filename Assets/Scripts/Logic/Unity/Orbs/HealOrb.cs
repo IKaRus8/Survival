@@ -26,6 +26,7 @@ namespace Logic.Unity.Orbs
         public void MoveTo(Vector3 position)
         {
             transform.position = position;
+            Position = position;
         }
         
         public async UniTask FlyTo(Vector3 endPosition)
@@ -55,8 +56,10 @@ namespace Logic.Unity.Orbs
                 .Append(transform.DOMove(endPosition, FlightDuration * 0.5f).SetEase(Ease.InQuad));
             
             await _sequence.AsyncWaitForCompletion();
-            
-            DestroyOrb();
+            if (this != null)
+            {
+                DestroyOrb();
+            }
         }
 
         public void DestroyOrb()

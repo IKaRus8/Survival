@@ -1,19 +1,17 @@
-using Data.Models.Attack;
 using UnityEngine;
 
 namespace Logic.Interfaces.Unity.Projectiles
 {
+    /// <summary>Данные отдельной активации снаряда до её завершения.</summary>
     public interface IProjectile
     {
+        /// <summary>Количество урона при попадании.</summary>
         float Damage { get; }
-        float Speed { get; }
-        Vector3 Position { get; }
-        bool IsActive { get; }
-        string DestroyVfxId { get; }
 
-        void Initialization(
-            RangeAttackModel attackModel,
-            Vector3 startPosition,
-            Vector3 direction);
+        /// <summary>Текущая позиция в мировых координатах.</summary>
+        Vector3 Position { get; }
+
+        /// <summary>Идентификатор эффекта попадания.</summary>
+        string DestroyVfxId { get; }
     }
 }

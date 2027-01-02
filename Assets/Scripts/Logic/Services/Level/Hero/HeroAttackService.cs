@@ -1,6 +1,11 @@
 using System;
 using System.Threading;
+using Core.Events.Interfaces;
+using Core.ResourceLoader.Interfaces;
 using Cysharp.Threading.Tasks;
+using Data.Models.Attack;
+using Features.Battle.Data.Models;
+using Features.Battle.Interfaces;
 using Logic.Interfaces.Services.Level;
 using Logic.Interfaces.Services.Level.Projectiles;
 using Logic.Interfaces.Services.Player;
@@ -8,127 +13,154 @@ using Logic.Interfaces.Unity.Enemy;
 using Logic.Interfaces.Unity.Player;
 using R3;
 using UnityEngine;
+using Zenject;
 
 namespace Logic.Services.Level.Hero
 {
-    public class HeroAttackService : IPauseHandler, IDisposable
+    /// <summary>Выполняет автоматическую атаку текущего героя в игровой сцене.</summary>
+    public sealed class HeroAttackService : IPauseHandler, IDisposable
     {
+        private readonly ReactiveProperty<IHero> _heroRx;
         private readonly ReactiveProperty<IEnemy> _targetRx;
         private readonly IProjectileFabric _projectileFabric;
-        private readonly IDisposable _heroDisposable;
-        private CancellationTokenSource _cancellationTokenSource;
+        private readonly IBattleRun _battleRun;
+        private readonly CancellationToken _sceneToken;
+        private readonly IDisposable _heroSubscription;
+        private readonly IDisposable _targetSubscription;
+        private readonly IDisposable _battleSubscription;
+        private CancellationTokenSource _pendingAttack;
+        private bool _paused;
         private bool _disposed;
 
-        private Transform _shotPoint;
-        private IHero _hero;
-
+        /// <summary>Связывает героя, цель и завершение сценической попытки с одним циклом атаки.</summary>
         public HeroAttackService(
             IHeroHolder heroHolder,
             IPlayerTargetObserver targetProvider,
-            IProjectileFabric projectileFabric)
+            IProjectileFabric projectileFabric,
+            ILifetime sceneLifetime,
+            IEventBus eventBus,
+            [InjectOptional] IBattleRun battleRun)
         {
-            _projectileFabric = projectileFabric;
-            _cancellationTokenSource = new CancellationTokenSource();
-            
+            _heroRx = heroHolder.HeroRx;
             _targetRx = targetProvider.TargetRx;
-            
-            _heroDisposable = heroHolder.HeroRx.Subscribe(OnPlayerCreated);
+            _projectileFabric = projectileFabric;
+            _battleRun = battleRun;
+            _sceneToken = sceneLifetime.CancellationToken;
+            _heroSubscription = _heroRx.Subscribe(_ => CancelPendingAttack());
+            _targetSubscription = _targetRx.Subscribe(_ => CancelPendingAttack());
+            if (_battleRun != null)
+            {
+                _battleSubscription = eventBus.Subscribe<BattleResult>(_ => CancelPendingAttack(), sceneLifetime);
+            }
+
+            RunAsync().Forget();
         }
 
+        /// <summary>Ставит цикл на паузу и отменяет текущую выдачу.</summary>
         public void Pause()
         {
-            if(!_cancellationTokenSource.IsCancellationRequested)
-            {
-                _cancellationTokenSource?.Cancel();
-                _cancellationTokenSource?.Dispose();
-            }
+            _paused = true;
+            CancelPendingAttack();
         }
 
+        /// <summary>Возвращает возможность новой атаки в действующей попытке.</summary>
         public void Resume()
         {
-            if (_disposed)
-                return;
-
-            _cancellationTokenSource = new CancellationTokenSource();
-
-            var token = _cancellationTokenSource.Token;
-            
-            AttackProcess(token).Forget();
+            _paused = false;
         }
 
-        private void OnPlayerCreated(IHero hero)
-        {
-            if (hero == null)
-            {
-                Pause();
-                
-                return;
-            }
+        private bool IsBattleActive => _battleRun == null ||
+            (_battleRun.Phase == BattlePhase.Active && !_battleRun.IsLeaving);
 
-            _hero = hero;
-            _shotPoint = hero.WeaponShootPoint;
-            
-            Resume();
-        }
-
-        private async UniTaskVoid AttackProcess(CancellationToken cancellationToken)
+        private async UniTask RunAsync()
         {
             try
             {
-                while (!_disposed && !cancellationToken.IsCancellationRequested)
+                while (!_disposed && IsBattleActive)
                 {
-                    if (!CanAttack())
+                    await UniTask.Yield(PlayerLoopTiming.Update, _sceneToken);
+                    if (_disposed)
                     {
-                        await UniTask.Yield();
-                        continue;
+                        break;
                     }
 
-                    await Attack();
+                    var hero = _heroRx.Value;
+                    var target = _targetRx.Value;
+                    if (CanAttack(hero, target) && hero.HeroAttackModel is RangeAttackModel attackModel)
+                    {
+                        await AttackAsync(hero, target, attackModel);
+                    }
                 }
             }
-            catch (OperationCanceledException exception) when (exception.CancellationToken.IsCancellationRequested)
+            catch (OperationCanceledException) when (_sceneToken.IsCancellationRequested)
             {
             }
         }
 
-        private async UniTask Attack()
+        private async UniTask AttackAsync(IHero hero, IEnemy target, RangeAttackModel attackModel)
         {
-            var target = _targetRx.Value;
-            
-            await _hero.AttackPrepare();
-
-            if (_disposed || _targetRx.Value == null
-                || _targetRx.Value != target)
+            using var request = CancellationTokenSource.CreateLinkedTokenSource(_sceneToken);
+            _pendingAttack = request;
+            var token = request.Token;
+            try
             {
-                return;
+                await hero.AttackPrepare();
+                if (token.IsCancellationRequested || !CanAttack(hero, target))
+                {
+                    return;
+                }
+
+                var fired = await _projectileFabric.SpawnAsync(attackModel, GetShot, token);
+                if (fired && !token.IsCancellationRequested && CanAttack(hero, target))
+                {
+                    await hero.Attack();
+                }
             }
-            
-            // Запуск анимации выстрела или снаряда
-            _projectileFabric
-                .From(_shotPoint.position)
-                .To(_targetRx.Value.Position)
-                .WithAttackModel(_hero.HeroAttackModel)
-                .SpawnAsync()
-                .Forget();
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception exception)
+            {
+                Debug.LogException(exception);
+            }
+            finally
+            {
+                _pendingAttack = null;
+            }
 
-            // Выполнение атаки
-            await _hero.Attack();
+            (Vector3, Vector3)? GetShot()
+            {
+                return !token.IsCancellationRequested && CanAttack(hero, target)
+                    ? (hero.WeaponShootPoint.position, target.Position)
+                    : null;
+            }
         }
 
-        private bool CanAttack()
+        private bool CanAttack(IHero hero, IEnemy target)
         {
-            return _targetRx.Value != null 
-                   && !_targetRx.Value.IsDead;
+            return !_disposed && !_paused && IsBattleActive
+                && hero != null && ReferenceEquals(_heroRx.Value, hero)
+                && !hero.IsDead && hero.WeaponShootPoint != null
+                && target != null && ReferenceEquals(_targetRx.Value, target)
+                && (target is not UnityEngine.Object targetObject || targetObject != null)
+                && !target.IsDead && target.Health > 0f;
         }
-        
+
+        private void CancelPendingAttack() => _pendingAttack?.Cancel();
+
+        /// <summary>Отменяет текущую атаку и освобождает подписки сцены.</summary>
         public void Dispose()
         {
             if (_disposed)
+            {
                 return;
+            }
 
             _disposed = true;
-            _heroDisposable?.Dispose();
-            Pause();
+            _heroSubscription.Dispose();
+            _targetSubscription.Dispose();
+            _battleSubscription?.Dispose();
+            CancelPendingAttack();
         }
     }
 }

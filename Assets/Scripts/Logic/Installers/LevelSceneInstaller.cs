@@ -5,21 +5,20 @@ using Logic.Interfaces.Providers.Level.Enemies;
 using Logic.Interfaces.Services;
 using Logic.Interfaces.Services.Level;
 using Logic.Interfaces.Services.Level.Hero;
-using Logic.Interfaces.Services.Player;
 using Logic.Providers.Level;
 using Logic.Providers.Level.Enemies;
+using Logic.Providers.Level.Projectiles;
 using Logic.Services.Level;
 using Logic.Services.Level.Enemy;
 using Logic.Services.Level.Hero;
-using Logic.Services.Level.Pools;
 using Logic.Services.Level.Survival.Enemy;
 using Logic.Services.Level.Survival.Grid;
 using Logic.Services.Level.Survival.Hero;
-using Logic.Unity.Projectiles;
 using Logic.Unity.SceneObjects;
 using UI.Interfaces.View;
 using UI.View;
 using UnityEngine;
+using UnityEngine.AddressableAssets;
 using Zenject;
 
 namespace Logic.Installers
@@ -29,7 +28,7 @@ namespace Logic.Installers
         [SerializeField]
         private Camera _camera;
         [SerializeField]
-        private GameObject _bulletPrefab;
+        private AssetReference _bulletPrefab;
         [SerializeField]
         private Transform _bulletsParent;
 
@@ -41,9 +40,9 @@ namespace Logic.Installers
                 .FromComponentInHierarchy().AsSingle();
             Container.Bind<ILevelTimerView>().To<LevelTimerView>().FromComponentInHierarchy().AsSingle();
 
-			// Services
-			Container.Bind<IHeroSpawner>().To<HeroSpawner>().AsTransient();
-			Container.Bind<IHeroHolder>().To<SurvivalLevelHeroHolder>().AsSingle();
+            // Services
+            Container.Bind<IHeroSpawner>().To<HeroSpawner>().AsSingle();
+            Container.BindInterfacesTo<SurvivalLevelHeroHolder>().AsSingle();
             Container.BindInterfacesTo<GridSystem>().AsSingle();
             Container.BindInterfacesTo<SurvivalLevelEnemySpawner>().AsSingle().NonLazy();
             Container.BindInterfacesTo<SurvivalLevelHeroDeathObserver>().AsSingle().NonLazy();
@@ -54,8 +53,8 @@ namespace Logic.Installers
                 .WithArguments(Constants.Settings.Spawn.LevelSpawnSettings);
             Container.BindInterfacesTo<BattleRun>().AsSingle().NonLazy();
             Container.BindInterfacesAndSelfTo<LevelTimer>().AsSingle().NonLazy();
-            Container.BindInterfacesTo<OrbSystem>().AsSingle().NonLazy();
-            Container.Bind<IOrbSpawner>().To<OrbSpawner>().AsTransient();
+            Container.Bind<OrbSystem>().AsSingle().NonLazy();
+            Container.Bind<IOrbSpawner>().To<OrbSpawner>().AsSingle();
             Container.BindInterfacesTo<OrbTaker>().AsSingle().NonLazy();
             
             // Providers
@@ -65,10 +64,8 @@ namespace Logic.Installers
             
             
             // Pools
-            Container.BindMemoryPool<Projectile, ProjectilesPool>()
-                .WithInitialSize(10) // Начальный размер пула
-                .FromComponentInNewPrefab(_bulletPrefab) // Префаб пули
-                .UnderTransform(_bulletsParent);
+            Container.BindInterfacesTo<ProjectilesProvider>().AsSingle()
+                .WithArguments(_bulletPrefab, _bulletsParent);
             
             CommonLevelInstaller.Install(Container);
         }

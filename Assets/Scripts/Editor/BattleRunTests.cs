@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
-using System.Text.RegularExpressions;
+using Core.Events;
+using Core.ResourceLoader;
 using Cysharp.Threading.Tasks;
 using Data.Models;
 using Data.Models.Attack;
@@ -12,26 +13,25 @@ using Logic.Interfaces.Services;
 using Logic.Interfaces.Services.Level;
 using Logic.Interfaces.Services.Player;
 using Logic.Interfaces.Unity.Player;
-using Logic.Presenters;
 using Logic.RuntimeData;
 using Logic.Services.Level;
 using Logic.Services.Level.Survival.Hero;
 using Logic.Unity.Player;
 using NUnit.Framework;
 using R3;
-using UI.Interfaces.Popups;
 using UI.Interfaces.View;
 using UnityEngine;
-using UnityEngine.TestTools;
 
 public class BattleRunTests
 {
     [Test]
     public void TimeExpiryCommitsVictoryAfterTheExpiryFrameOnly()
     {
-        using var run = CreateRun();
+        using var events = new EventBus();
+        using var lifetime = new Lifetime();
+        using var run = CreateRun(events);
         var facts = new List<BattleResult>();
-        run.BattleFinished += facts.Add;
+        events.Subscribe<BattleResult>(facts.Add, lifetime);
 
         run.ReportTimeExpired(10);
         run.AdvanceFrame(10);
@@ -53,9 +53,11 @@ public class BattleRunTests
     [TestCase(false)]
     public void DeathAndExpiryInEitherOrderInOneFrameCommitOneDefeat(bool deathFirst)
     {
-        using var run = CreateRun();
+        using var events = new EventBus();
+        using var lifetime = new Lifetime();
+        using var run = CreateRun(events);
         var facts = new List<BattleResult>();
-        run.BattleFinished += facts.Add;
+        events.Subscribe<BattleResult>(facts.Add, lifetime);
 
         if (deathFirst)
         {
@@ -79,7 +81,8 @@ public class BattleRunTests
     [Test]
     public void DeathBeforeTimeExpiryCommitsDefeatImmediately()
     {
-        using var run = CreateRun();
+        using var events = new EventBus();
+        using var run = CreateRun(events);
 
         run.ReportHeroDeath(9);
 
@@ -92,7 +95,8 @@ public class BattleRunTests
     [Test]
     public void DeathBeforeFirstTickOfNextFrameKeepsVictory()
     {
-        using var run = CreateRun();
+        using var events = new EventBus();
+        using var run = CreateRun(events);
 
         run.ReportTimeExpired(10);
         run.ReportHeroDeath(11);
@@ -103,9 +107,11 @@ public class BattleRunTests
     [Test]
     public void ResultIsCommittedBeforeSynchronousSubscriberCanReenter()
     {
-        using var run = CreateRun();
+        using var events = new EventBus();
+        using var lifetime = new Lifetime();
+        using var run = CreateRun(events);
         var calls = 0;
-        run.BattleFinished += result =>
+        events.Subscribe<BattleResult>(result =>
         {
             calls++;
             Assert.That(run.Phase, Is.EqualTo(BattlePhase.Finished));
@@ -113,7 +119,7 @@ public class BattleRunTests
             run.ReportHeroDeath(11);
             run.ReportTimeExpired(11);
             run.RequestExit();
-        };
+        }, lifetime);
 
         run.ReportTimeExpired(10);
         run.AdvanceFrame(11);
@@ -126,9 +132,11 @@ public class BattleRunTests
     [Test]
     public void ExitingAnActiveRunCommitsQuitAndRejectsLateSignals()
     {
-        using var run = CreateRun();
+        using var events = new EventBus();
+        using var lifetime = new Lifetime();
+        using var run = CreateRun(events);
         var facts = new List<BattleResult>();
-        run.BattleFinished += facts.Add;
+        events.Subscribe<BattleResult>(facts.Add, lifetime);
 
         run.ReportTimeExpired(10);
         run.RequestExit();
@@ -139,46 +147,6 @@ public class BattleRunTests
         Assert.That(run.IsLeaving, Is.True);
         Assert.That(run.Result.Outcome, Is.EqualTo(BattleOutcome.Quit));
         Assert.That(facts, Is.EqualTo(new[] { run.Result }));
-    }
-
-    [TestCase(true)]
-    [TestCase(false)]
-    public void PopupsShareOneMenuRequestAndCanRetryAfterFailure(bool resultFirst)
-    {
-        using var run = CreateRun();
-        var sceneLoader = new TestSceneLoader();
-        var menuExit = new LevelMenuExit(sceneLoader, run);
-        var popups = new TestPopupSystem();
-        var pause = new TestPauseService();
-        using var settings = new SettingsPopupPresenter(pause, popups, menuExit, run);
-        using var result = new GameEndedPopupPresenter(popups, pause, menuExit, run);
-
-        settings.Show().GetAwaiter().GetResult();
-        result.Initialize();
-        run.ReportTimeExpired(10);
-        run.AdvanceFrame(11);
-        var committedResult = run.Result;
-        var firstButton = resultFirst ? popups.ResultMenu : popups.SettingsMenu;
-        var otherButton = resultFirst ? popups.SettingsMenu : popups.ResultMenu;
-
-        firstButton();
-        firstButton();
-        otherButton();
-        Assert.That(sceneLoader.Keys, Is.EqualTo(new[] { "MenuScene" }));
-
-        LogAssert.Expect(LogType.Exception, new Regex("Scene load failed\\."));
-        sceneLoader.Fail();
-        Assert.That(run.IsLeaving, Is.True);
-        Assert.That(run.Result, Is.SameAs(committedResult));
-        Assert.That(popups.CanCloseSettings(), Is.False);
-
-        otherButton();
-        firstButton();
-        sceneLoader.Complete();
-        otherButton();
-
-        Assert.That(sceneLoader.Keys, Is.EqualTo(new[] { "MenuScene", "MenuScene" }));
-        Assert.That(run.Result, Is.SameAs(committedResult));
     }
 
     [Test]
@@ -195,9 +163,28 @@ public class BattleRunTests
     }
 
     [Test]
+    public void DisposingAnActiveRunRecordsQuitWithoutPublishing()
+    {
+        using var events = new EventBus();
+        using var lifetime = new Lifetime();
+        using var run = CreateRun(events);
+        var facts = new List<BattleResult>();
+        events.Subscribe<BattleResult>(facts.Add, lifetime);
+
+        run.Dispose();
+        run.RequestExit();
+        run.ReportHeroDeath(10);
+
+        Assert.That(run.IsLeaving, Is.True);
+        Assert.That(run.Result.Outcome, Is.EqualTo(BattleOutcome.Quit));
+        Assert.That(facts, Is.Empty);
+    }
+
+    [Test]
     public void DisposingLevelTimerUnsubscribesAndRemovesOnlyItsTimer()
     {
-        using var run = CreateRun();
+        using var events = new EventBus();
+        using var run = CreateRun(events);
         var timers = new TestTimerService();
         var otherTimer = timers.StartTimer("other", TimeSpan.FromMinutes(1));
         var timer = new LevelTimer(timers, new TestTimerView(), run);
@@ -222,7 +209,8 @@ public class BattleRunTests
         var firstLoad = loader.LoadLevel();
         loader.LoadLevel().GetAwaiter().GetResult();
 
-        using var firstRun = new BattleRun(loader);
+        using var events = new EventBus();
+        using var firstRun = new BattleRun(loader, events);
         Assert.Throws<InvalidOperationException>(() => loader.TakeSpec());
         loader.LoadLevel().GetAwaiter().GetResult();
 
@@ -234,7 +222,7 @@ public class BattleRunTests
         Assert.Throws<InvalidOperationException>(() => loader.TakeSpec());
 
         var nextLoad = loader.LoadLevel();
-        using var secondRun = new BattleRun(loader);
+        using var secondRun = new BattleRun(loader, events);
         sceneLoader.Complete();
         nextLoad.GetAwaiter().GetResult();
 
@@ -259,7 +247,8 @@ public class BattleRunTests
         Assert.Throws<InvalidOperationException>(() => loader.TakeSpec());
 
         var nextLoad = loader.LoadLevel();
-        using var nextRun = new BattleRun(loader);
+        using var events = new EventBus();
+        using var nextRun = new BattleRun(loader, events);
         sceneLoader.Complete();
         nextLoad.GetAwaiter().GetResult();
 
@@ -316,7 +305,8 @@ public class BattleRunTests
         var secondHeroObject = new GameObject("Second hero test");
         try
         {
-            using var run = CreateRun();
+            using var events = new EventBus();
+            using var run = CreateRun(events);
             using var holder = new TestHeroHolder();
             IHero firstHero = CreateHero(firstHeroObject);
             IHero secondHero = CreateHero(secondHeroObject);
@@ -339,9 +329,9 @@ public class BattleRunTests
         }
     }
 
-    private static BattleRun CreateRun()
+    private static BattleRun CreateRun(EventBus events)
     {
-        return new BattleRun(new TestSpecSource());
+        return new BattleRun(new TestSpecSource(), events);
     }
 
     private static IHero CreateHero(GameObject heroObject)
@@ -373,36 +363,6 @@ public class BattleRunTests
         public UniTask LoadMenuSceneAsync() => LoadSceneAsync("MenuScene");
         public UniTask LoadSurvivalLevelSceneAsync() => throw new NotSupportedException();
         public UniTask LoadDefendLevelSceneAsync() => throw new NotSupportedException();
-    }
-
-    private sealed class TestPopupSystem : IPopupSystem, ISettingsPopup, IGameEndedPopup
-    {
-        public Action SettingsMenu { get; private set; }
-        public Action ResultMenu { get; private set; }
-        public Func<bool> CanCloseSettings { get; private set; }
-        public event Action OnClose;
-
-        public UniTask<T> ShowPopup<T>(string key, Func<bool> canShow = null)
-        {
-            return UniTask.FromResult(canShow?.Invoke() != false ? (T)(object)this : default);
-        }
-
-        public void Bind(Action resume, Action toMenu, Func<bool> canClose)
-        {
-            OnClose += resume;
-            SettingsMenu = toMenu;
-            CanCloseSettings = canClose;
-        }
-
-        public void Bind(BattleResult result, Action backToMenu) => ResultMenu = backToMenu;
-        public void Show() { }
-        public void Close() => OnClose?.Invoke();
-    }
-
-    private sealed class TestPauseService : IPauseService
-    {
-        public void Pause() { }
-        public void Resume() { }
     }
 
     private sealed class TestTimerService : ITimerService

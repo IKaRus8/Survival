@@ -4,6 +4,7 @@ title: Разграничить Heroes, Enemies и Combat и проверить 
 status: ToDo
 assignee: []
 created_date: '2026-12-30T16:07:00Z'
+updated_date: '2027-01-02T08:52:00Z'
 labels: []
 dependencies:
   - SURV-4
@@ -11,8 +12,8 @@ references:
   - Assets/Scripts/Logic/Providers/Level/Enemies/EnemyProvider.cs
   - Assets/Scripts/Logic/Services/Level/Hero/HeroAttackService.cs
   - Assets/Scripts/Logic/Services/Level/Attack/DamageSystem.cs
-  - Assets/Scripts/Logic/Services/Level/Pools/ProjectilesPool.cs
   - Assets/Scripts/Logic/Unity/Projectiles/Projectile.cs
+  - Assets/Scripts/Logic/Providers/Level/Projectiles/ProjectilesProvider.cs
 documentation:
   - docs/project-architecture.md
 priority: high

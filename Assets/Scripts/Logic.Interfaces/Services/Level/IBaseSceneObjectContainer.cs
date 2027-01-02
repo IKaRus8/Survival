@@ -7,6 +7,5 @@ namespace Logic.Interfaces.Services.Level
         Transform EnemiesContainer { get; }
         Transform LevelContainer { get; }
         Transform VfxContainer { get; }
-        static RectTransform PopupContainer { get; protected set; }
     }
 }

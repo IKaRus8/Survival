@@ -1,45 +1,88 @@
+using System;
+using System.Threading;
 using Cysharp.Threading.Tasks;
 using Logic.Interfaces.Services.Level.Hero;
 using Logic.Interfaces.Services.Player;
 using Logic.Interfaces.Unity.Player;
 using R3;
-using UnityEngine;
+using Zenject;
 
 namespace Logic.Services.Level.Hero
 {
-    public abstract class HeroHolder : IHeroHolder
+    public abstract class HeroHolder : IHeroHolder, IInitializable, IDisposable
     {
         private readonly IHeroSpawner _heroSpawner;
-        
-        protected abstract string HeroId { get; }
-       
-        public ReactiveProperty<IHero> HeroRx { get; }
+        private readonly CancellationTokenSource _lifetime = new();
+        private bool _started;
+        private bool _disposed;
 
-        public HeroHolder(IHeroSpawner heroSpawner)
+        protected abstract string HeroId { get; }
+
+        public ReactiveProperty<IHero> HeroRx { get; } = new();
+
+        protected HeroHolder(IHeroSpawner heroSpawner)
         {
             _heroSpawner = heroSpawner;
-            HeroRx = new ReactiveProperty<IHero>();
-
-			CreateHeroAsync().Forget();
         }
 
-		public async UniTaskVoid CreateHeroAsync()
+        void IInitializable.Initialize()
         {
-            var hero = await _heroSpawner.CreateAsync(HeroId);
-        
-            SetHero(hero);
+            if (_started || _disposed)
+            {
+                return;
+            }
+
+            _started = true;
+            CreateHeroAsync(_lifetime.Token).Forget();
         }
 
         public void HeroDie()
         {
-            Object.Destroy(HeroRx.Value.Transform.gameObject, 2f);
-            
+            var hero = HeroRx.Value;
+            if (hero?.Transform != null)
+            {
+                UnityEngine.Object.Destroy(hero.Transform.gameObject, 2f);
+            }
+
             SetHero(null);
         }
 
-        private void SetHero(IHero hero)
+        /// <summary>Публикует нового героя, пока держатель активен.</summary>
+        protected void SetHero(IHero hero)
         {
-            HeroRx.Value = hero;         
+            if (!_disposed)
+            {
+                HeroRx.Value = hero;
+            }
+        }
+
+        void IDisposable.Dispose()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            _lifetime.Cancel();
+            _lifetime.Dispose();
+            HeroRx.Dispose();
+        }
+
+        private async UniTask CreateHeroAsync(CancellationToken cancellationToken)
+        {
+            var hero = await _heroSpawner.CreateAsync(HeroId, cancellationToken);
+            if (cancellationToken.IsCancellationRequested)
+            {
+                if (hero?.Transform != null)
+                {
+                    UnityEngine.Object.Destroy(hero.Transform.gameObject);
+                }
+
+                return;
+            }
+
+            SetHero(hero);
         }
     }
 }
