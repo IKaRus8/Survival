@@ -16,7 +16,6 @@ namespace Logic.Unity.Enemy
 
         private Color _defaultColor;
         private Sequence _blinkSequence;
-        private CancellationToken _token;
 
         private void Awake()
         {
@@ -38,35 +37,13 @@ namespace Logic.Unity.Enemy
                 .Play();
         }
 
-        public async UniTask PostAttack(float duration, CancellationToken token)
+        public UniTask PostAttack(float duration, CancellationToken token) => _blinkSequence.IsActive()
+            ? UniTask.CompletedTask
+            : UniTask.WaitForSeconds(duration, cancellationToken: token);
+
+        private void OnDestroy()
         {
-            if (_blinkSequence.IsActive())
-            {
-                return;
-            }
-            
-            _token = token;
-            
-            _blinkSequence = DOTween.Sequence();
-            _blinkSequence.onUpdate += OnProcess;
-
-            await UniTask.WaitForSeconds(duration, cancellationToken: token);
-            
-            return;
-
-            await _blinkSequence
-                .Append(_meshRenderer.material.DOColor(Color.white, _color05, 0.1f))
-                .Append(_meshRenderer.material.DOColor(_defaultColor, _color05, duration))
-                .Play()
-                .AsyncWaitForCompletion();
-        }
-
-        private void OnProcess()
-        {
-            if (_token.IsCancellationRequested)
-            {
-                _blinkSequence.Kill();
-            }
+            _blinkSequence?.Kill();
         }
     }
 }

@@ -1,5 +1,9 @@
 using System;
+using System.Threading;
+using Core.ResourceLoader.Interfaces;
 using Cysharp.Threading.Tasks;
+using Features.Battle.Data.Models;
+using Features.Battle.Interfaces;
 using Logic.Interfaces.Providers.Level.Enemies;
 using Logic.Interfaces.Services.Level;
 using Logic.Interfaces.Services.Level.Attack;
@@ -10,6 +14,7 @@ using Logic.Interfaces.Unity.Enemy;
 using Logic.Interfaces.Unity.Player;
 using R3;
 using UnityEngine;
+using Zenject;
 
 namespace Logic.Services.Level.Enemy
 {
@@ -18,49 +23,87 @@ namespace Logic.Services.Level.Enemy
         private readonly IEnemyProvider _enemyProvider;
         protected readonly IDamageSystem _damageSystem;
         private readonly IDisposable _playerDisposable;
-  
-        private IDisposable _updateDisposable;
-        protected IDamageable _hero;
+        private readonly CancellationTokenSource _lifetime;
+        private readonly CancellationToken _lifetimeToken;
+        private readonly IBattleRun _battleRun;
 
+        private IDisposable _updateDisposable;
+        private IHero _hero;
+        private int _attackWindow;
+        private bool _paused;
+        private bool _disposed;
+
+        /// <summary>Связывает обновление врагов с героем, сценой и текущей попыткой.</summary>
         public EnemyStatesObserver(
             IEnemyProvider enemyProvider, 
             IHeroHolder heroHolder,
-            IDamageSystem damageSystem)
+            IDamageSystem damageSystem,
+            ILifetime sceneLifetime,
+            [InjectOptional] IBattleRun battleRun)
         {
             _enemyProvider = enemyProvider;
             _damageSystem = damageSystem;
+            _lifetime = CancellationTokenSource.CreateLinkedTokenSource(sceneLifetime.CancellationToken);
+            _lifetimeToken = _lifetime.Token;
+            _battleRun = battleRun;
 
             _playerDisposable = heroHolder.HeroRx.Subscribe(OnPlayerCreated);
         }
 
         public void Pause()
         {
-            _updateDisposable?.Dispose();
+            _paused = true;
+            _attackWindow++;
+            StopUpdates();
         }
 
         public void Resume()
         {
-            _updateDisposable = Observable.EveryUpdate().Subscribe(EnemyUpdate);
+            _paused = false;
+            StartUpdates();
         }
 
         protected virtual void OnPlayerCreated(IHero hero)
         {
-            if (hero == null)
-            {
-                Pause();
-                
-                return;
-            }
-            
+            _attackWindow++;
             _hero = hero;
 
-            Resume();
+            if (CanUpdate)
+                StartUpdates();
+            else
+                StopUpdates();
+        }
+
+        private bool IsBattleActive => !_disposed && !_lifetimeToken.IsCancellationRequested &&
+            (_battleRun == null || (_battleRun.Phase == BattlePhase.Active && !_battleRun.IsLeaving));
+
+        private bool CanUpdate => IsBattleActive && !_paused && IsAlive(_hero);
+
+        private void StartUpdates()
+        {
+            if (CanUpdate)
+                _updateDisposable ??= Observable.EveryUpdate().Subscribe(EnemyUpdate);
+        }
+
+        private void StopUpdates()
+        {
+            _updateDisposable?.Dispose();
+            _updateDisposable = null;
         }
 
         private void EnemyUpdate(Unit _)
         {
+            if (!CanUpdate)
+            {
+                StopUpdates();
+                return;
+            }
+
             foreach (var enemy in _enemyProvider.AliveEnemies)
             {
+                if (!IsAlive(enemy) || !enemy.Active)
+                    continue;
+
                 var targetModel = GetTargetModel(enemy.Position, _hero);
 
                 var needMove = targetModel.Distance > enemy.EnemyAttackModel.SqrAttackDistance;
@@ -93,17 +136,35 @@ namespace Logic.Services.Level.Enemy
         
         protected virtual async UniTask TryAttack(IEnemy enemy, IDamageable target)
         {
-            if (enemy.IsAttack)
+            if (!CanUpdate || enemy.IsAttack || !IsAlive(target))
+                return;
+
+            var attackWindow = _attackWindow;
+            try
+            {
+                await enemy.AttackPrepare().AttachExternalCancellation(_lifetimeToken);
+            }
+            catch (OperationCanceledException)
             {
                 return;
             }
 
-            await enemy.AttackPrepare();
-            
-            _damageSystem.ToTarget(target).Do(enemy.EnemyAttackModel.Damage);
-            
-            enemy.Attack().Forget();
+            if (!CanFinishAttack(enemy))
+                return;
+
+            if (attackWindow == _attackWindow && CanUpdate && IsAlive(target))
+                _damageSystem.ToTarget(target).Do(enemy.EnemyAttackModel.Damage);
+
+            if (CanFinishAttack(enemy))
+                enemy.Attack().Forget();
         }
+
+        private bool CanFinishAttack(IEnemy enemy) => IsBattleActive && IsAlive(enemy) && enemy.Active;
+
+        /// <summary>Проверяет доступность участника, в том числе после уничтожения компонента Unity.</summary>
+        protected static bool IsAlive(IDamageable entity) => entity != null &&
+            (entity is not UnityEngine.Object unityObject || unityObject != null) &&
+            !entity.IsDead && entity.Health > 0f;
 
         protected virtual TargetModel GetTargetModel(Vector3 position, IDamageable target)
         {
@@ -116,8 +177,14 @@ namespace Logic.Services.Level.Enemy
 
         public virtual void Dispose()
         {
-            _playerDisposable?.Dispose();
-            _updateDisposable?.Dispose();
+            if (_disposed)
+                return;
+
+            _disposed = true;
+            _playerDisposable.Dispose();
+            StopUpdates();
+            _lifetime.Cancel();
+            _lifetime.Dispose();
         }
         
         protected class TargetModel

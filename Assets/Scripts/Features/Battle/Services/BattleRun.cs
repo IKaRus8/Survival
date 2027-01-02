@@ -27,6 +27,9 @@ namespace Features.Battle.Services
         /// <inheritdoc/>
         public bool IsLeaving { get; private set; }
 
+        /// <inheritdoc/>
+        public bool CanPause => Phase == BattlePhase.Active && !IsLeaving && !_expiryFrame.HasValue;
+
         /// <summary>Забирает параметры попытки при сборке сцены.</summary>
         public BattleRun(ILevelRunSpecSource specSource, IEventBus events)
         {
@@ -37,7 +40,7 @@ namespace Features.Battle.Services
         /// <inheritdoc/>
         public void ReportTimeExpired(int frame)
         {
-            if (Phase == BattlePhase.Active && !_expiryFrame.HasValue)
+            if (CanPause)
             {
                 _expiryFrame = frame;
             }

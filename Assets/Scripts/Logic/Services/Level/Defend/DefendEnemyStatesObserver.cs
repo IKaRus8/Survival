@@ -1,4 +1,5 @@
 using Assets.Scripts.Logic.Interfaces.Services.DefendLevel;
+using Core.ResourceLoader.Interfaces;
 using Logic.Interfaces.Providers.Level.Enemies;
 using Logic.Interfaces.Services.Level.Attack;
 using Logic.Interfaces.Services.Player;
@@ -17,12 +18,14 @@ namespace Logic.Services.Level.Defend
         
         private readonly IDamageable _defendObject;
 
+        /// <summary>Наблюдает за врагами сцены Defend и выбирает между героем и защищаемым объектом.</summary>
         public DefendEnemyStatesObserver(
             IEnemyProvider enemyProvider,
             IDefendHeroesHolder heroHolder, 
             IDefendObject defendObject,
-            IDamageSystem damageSystem) 
-            : base(enemyProvider, heroHolder, damageSystem)
+            IDamageSystem damageSystem,
+            ILifetime sceneLifetime)
+            : base(enemyProvider, heroHolder, damageSystem, sceneLifetime, null)
         {
             _defendObject = defendObject;
         }
@@ -31,7 +34,7 @@ namespace Logic.Services.Level.Defend
         {
             var heroTargetModel = base.GetTargetModel(position, target);
 
-            if (heroTargetModel.Distance < HeroAttackSqrDistance)
+            if (heroTargetModel.Distance < HeroAttackSqrDistance || !IsAlive(_defendObject))
             {
                 return heroTargetModel;
             }

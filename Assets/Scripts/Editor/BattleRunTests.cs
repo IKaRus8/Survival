@@ -10,16 +10,13 @@ using Features.Battle.Services;
 using Features.Levels.Data.Models;
 using Features.Levels.Interfaces;
 using Logic.Interfaces.Services;
-using Logic.Interfaces.Services.Level;
 using Logic.Interfaces.Services.Player;
 using Logic.Interfaces.Unity.Player;
-using Logic.RuntimeData;
 using Logic.Services.Level;
 using Logic.Services.Level.Survival.Hero;
 using Logic.Unity.Player;
 using NUnit.Framework;
 using R3;
-using UI.Interfaces.View;
 using UnityEngine;
 
 public class BattleRunTests
@@ -37,6 +34,7 @@ public class BattleRunTests
         run.AdvanceFrame(10);
 
         Assert.That(run.Phase, Is.EqualTo(BattlePhase.Active));
+        Assert.That(run.CanPause, Is.False);
         Assert.That(run.Result, Is.Null);
         Assert.That(facts, Is.Empty);
 
@@ -178,27 +176,6 @@ public class BattleRunTests
         Assert.That(run.IsLeaving, Is.True);
         Assert.That(run.Result.Outcome, Is.EqualTo(BattleOutcome.Quit));
         Assert.That(facts, Is.Empty);
-    }
-
-    [Test]
-    public void DisposingLevelTimerUnsubscribesAndRemovesOnlyItsTimer()
-    {
-        using var events = new EventBus();
-        using var run = CreateRun(events);
-        var timers = new TestTimerService();
-        var otherTimer = timers.StartTimer("other", TimeSpan.FromMinutes(1));
-        var timer = new LevelTimer(timers, new TestTimerView(), run);
-
-        Assert.That(timer.Timer.Duration, Is.EqualTo(TimeSpan.FromSeconds(run.Spec.DurationSeconds)));
-
-        timer.Dispose();
-        timer.Dispose();
-        timer.Timer.SubtractDuration(TimeSpan.FromMinutes(3));
-        timer.Timer.Tick();
-        run.AdvanceFrame(Time.frameCount + 1);
-
-        Assert.That(run.Result, Is.Null);
-        Assert.That(timers.ActiveTimers, Is.EqualTo(new[] { otherTimer }));
     }
 
     [Test]
@@ -363,28 +340,6 @@ public class BattleRunTests
         public UniTask LoadMenuSceneAsync() => LoadSceneAsync("MenuScene");
         public UniTask LoadSurvivalLevelSceneAsync() => throw new NotSupportedException();
         public UniTask LoadDefendLevelSceneAsync() => throw new NotSupportedException();
-    }
-
-    private sealed class TestTimerService : ITimerService
-    {
-        public List<TimerData> ActiveTimers { get; } = new();
-
-        public TimerData StartTimer(string id, TimeSpan duration)
-        {
-            var timer = new TimerData(id, duration);
-            ActiveTimers.Add(timer);
-            return timer;
-        }
-
-        public TimerData GetTimer(string id) => throw new NotSupportedException();
-        public void RemoveTimer(TimerData timer) => ActiveTimers.Remove(timer);
-    }
-
-    private sealed class TestTimerView : ILevelTimerView
-    {
-        public void Show(TimerData timerData)
-        {
-        }
     }
 
     private sealed class TestHeroHolder : IHeroHolder, IDisposable

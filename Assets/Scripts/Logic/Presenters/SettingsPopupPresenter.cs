@@ -59,7 +59,8 @@ namespace Logic.Presenters
                     _paused = true;
                 }
 
-                await Open(opening.Token);
+                if (CanShow())
+                    await Open(opening.Token);
             }
             finally
             {
@@ -110,7 +111,7 @@ namespace Logic.Presenters
         }
 
         private bool CanShow() => _lifetime.IsOngoing && !_battleEnded && !_openingFailed &&
-            (_battleRun == null || _battleRun.Phase == BattlePhase.Active && !_battleRun.IsLeaving);
+            _battleRun?.CanPause != false;
 
         private void Resume(ISettingsPopup popup)
         {

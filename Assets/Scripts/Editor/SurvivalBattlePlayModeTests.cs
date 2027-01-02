@@ -19,12 +19,13 @@ using Logic.Interfaces.Services;
 using Logic.Interfaces.Services.Player;
 using Logic.Interfaces.Unity.Player;
 using Logic.Interfaces.Unity.Enemy;
-using Logic.RuntimeData;
 using Logic.Services.Level;
 using NUnit.Framework;
+using TMPro;
 using UI.Buttons;
 using UI.Input;
 using UI.Popups;
+using UI.View;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -42,6 +43,7 @@ public sealed class SurvivalBattlePlayModeTests
     private const string PreviousStartSceneKey = "SurvivalBattlePlayModeTests.PreviousStartScene";
     private const double DeathAnimationSeconds = 2.5;
     private const double SampleWindowSeconds = 0.4;
+    private const double PauseObservationSeconds = 2;
 
     [UnitySetUp]
     public IEnumerator EnterFromStartScene()
@@ -95,24 +97,9 @@ public sealed class SurvivalBattlePlayModeTests
             foreach (var (trigger, expected) in cases)
             {
                 TestContext.Progress.WriteLine($"Survival {trigger}: вход в новую попытку из MenuScene");
-                yield return WaitUntil($"{trigger}: кнопка Play в MenuScene",
-                    () => SceneManager.GetActiveScene().name == Constants.Scenes.MenuScene &&
-                          Click(FindActive<PlayButton>()?.GetComponent<Button>()));
-
                 Attempt attempt = null;
-                yield return WaitUntil($"{trigger}: загружены Survival и герой", () =>
-                {
-                    var scene = SceneManager.GetActiveScene();
-                    var context = scene.name == Constants.Scenes.SurvivalLevelScene ? FindActive<SceneContext>() : null;
-                    var services = context?.Container;
-                    var holder = services?.TryResolve<IHeroHolder>();
-                    if (holder?.HeroRx.Value == null)
-                        return false;
-
-                    attempt = new Attempt(scene, services, holder);
-                    attempts.Add(attempt);
-                    return true;
-                });
+                yield return EnterAttempt(value => attempt = value, controlTimer: true);
+                attempts.Add(attempt);
 
                 AssertFresh(attempt, runIds);
                 if (trigger == Trigger.Timeout)
@@ -122,7 +109,7 @@ public sealed class SurvivalBattlePlayModeTests
                         yield return ResumeFromSettings(attempt, cycle);
                 }
 
-                if (trigger is Trigger.Death or Trigger.Timeout)
+                if (trigger == Trigger.Death)
                 {
                     yield return WaitUntil($"{trigger}: открыть Settings перед исходом",
                         () => Click(FindActive<SettingsButton>()?.GetComponent<Button>()));
@@ -145,6 +132,15 @@ public sealed class SurvivalBattlePlayModeTests
                 {
                     var startedAt = Time.timeAsDouble;
                     TriggerResult(attempt, trigger);
+                    if (trigger == Trigger.Timeout)
+                    {
+                        var settings = attempt.Services.Resolve<ISettingsPopupPresenter>().Show();
+                        Assert.That(attempt.Run.CanPause, Is.False);
+                        Assert.That(settings.Status, Is.EqualTo(UniTaskStatus.Succeeded));
+                        settings.GetAwaiter().GetResult();
+                        Assert.That(FindActive<SettingsPopup>(), Is.Null);
+                    }
+
                     if (expected == BattleOutcome.Defeat)
                     {
                         yield return WaitUntil($"{trigger}: исход зафиксирован до завершения анимации", () =>
@@ -239,6 +235,43 @@ public sealed class SurvivalBattlePlayModeTests
     }
 
     [UnityTest]
+    public IEnumerator StartScene_DelayedSettingsFreezesFractionalRemainderUntilResume()
+    {
+        yield return WaitUntil("Загрузка меню из StartScene", () => FindActive<PlayButton>() != null);
+        var project = ProjectContext.Instance.Container;
+        var resources = new WindowLoads(project.Resolve<IResourceLoadService>(), delaySettings: true);
+        project.Rebind<IResourceLoadService>().FromInstance(resources).AsSingle();
+
+        Attempt attempt = null;
+        yield return EnterAttempt(value => attempt = value, controlTimer: true);
+        using var current = attempt;
+        var initialTimeScale = Time.timeScale;
+        AdvanceClockToRemainder(attempt, 0.25);
+        Assert.That(Click(FindActive<SettingsButton>()?.GetComponent<Button>()), Is.True);
+        Assert.That(attempt.Timer.RemainingSeconds, Is.EqualTo(0.25).Within(0.000001));
+        Assert.That(attempt.Hud.text, Is.EqualTo("1"));
+
+        var remainder = attempt.Timer.RemainingSeconds;
+        yield return ObservePause(attempt, remainder, initialTimeScale, "Загрузка Settings", () =>
+            Assert.That(FindActive<SettingsPopup>(), Is.Null));
+        yield return WaitUntil("Загрузка префаба Settings дошла до задержки", () => resources.IsWaiting);
+        resources.Release();
+
+        SettingsPopup popup = null;
+        yield return WaitUntil("Settings открылись после задержки", () => (popup = FindActive<SettingsPopup>()) != null);
+        Assert.That(attempt.Timer.RemainingSeconds, Is.EqualTo(remainder));
+        Assert.That(resources.SettingsRequests, Is.EqualTo(1));
+        AssertActive(attempt);
+        Assert.That(Click(FindButton(popup, "ResumeButton")), Is.True);
+
+        yield return WaitUntil("После Resume таймер дошёл до нуля", () => attempt.Timer.RemainingSeconds == 0);
+        Assert.That(attempt.Hud.text, Is.EqualTo("0"));
+        yield return WaitUntil("После истечения показано окно победы", () => ResultPopups().Length > 0);
+        Assert.That(AssertSinglePopup(attempt.Scene).Result, Is.SameAs(attempt.Run.Result));
+        AssertFinished(attempt, BattleOutcome.Victory, "Истечение после Resume");
+    }
+
+    [UnityTest]
     public IEnumerator StartScene_ResultLoadFailureDoesNotRequestAgainOrChangeOutcome() =>
         VerifyWindowLoadFailure("GameEndedPopup", BattleOutcome.Victory);
 
@@ -252,14 +285,18 @@ public sealed class SurvivalBattlePlayModeTests
         var project = ProjectContext.Instance.Container;
         var resources = new WindowLoads(project.Resolve<IResourceLoadService>(), failFirstWindow: window);
         project.Rebind<IResourceLoadService>().FromInstance(resources).AsSingle();
+        var resultWindow = outcome == BattleOutcome.Victory;
         Attempt first = null;
-        yield return EnterAttempt(value => first = value);
+        yield return EnterAttempt(value => first = value, controlTimer: resultWindow);
         using var firstAttempt = first;
 
-        var resultWindow = outcome == BattleOutcome.Victory;
         LogAssert.Expect(LogType.Exception, new Regex($"Test {window} prefab failure"));
         if (resultWindow)
-            Expire(first.Timer);
+        {
+            AdvanceClockToRemainder(first, -0.125);
+            Assert.That(Click(FindActive<SettingsButton>()?.GetComponent<Button>()), Is.True);
+            Assert.That(first.Timer.RemainingSeconds, Is.Zero, "Pause фиксирует истечение, если время уже вышло.");
+        }
         else
             yield return WaitUntil("Нажать Settings", () => Click(FindActive<SettingsButton>()?.GetComponent<Button>()));
 
@@ -274,7 +311,7 @@ public sealed class SurvivalBattlePlayModeTests
         AssertFinished(first, outcome, $"Исход после отказа {window}");
 
         Attempt second = null;
-        yield return EnterAttempt(value => second = value);
+        yield return EnterAttempt(value => second = value, controlTimer: resultWindow);
         using var secondAttempt = second;
         Assert.That(second.Run.Spec.RunId, Is.Not.EqualTo(first.Run.Spec.RunId));
         Assert.That(second.Run.IsLeaving, Is.False);
@@ -283,7 +320,7 @@ public sealed class SurvivalBattlePlayModeTests
 
         if (resultWindow)
         {
-            Expire(second.Timer);
+            Expire(second);
             yield return WaitUntil("Открыть Game over в новой попытке", () => ResultPopups().Length > 0);
             AssertFinished(second, BattleOutcome.Victory, "Итог новой попытки");
             Assert.That(AssertSinglePopup(second.Scene).Result, Is.SameAs(second.Run.Result));
@@ -346,8 +383,18 @@ public sealed class SurvivalBattlePlayModeTests
         TestContext.Progress.WriteLine($"{description}: здоровье врага {initialHealth:F0} → {enemy.Health:F0}.");
     }
 
-    private static IEnumerator EnterAttempt(Action<Attempt> capture)
+    private static IEnumerator EnterAttempt(Action<Attempt> capture, bool controlTimer = false)
     {
+        TestClock clock = null;
+        DiContainer project = null;
+        if (controlTimer)
+        {
+            yield return WaitUntil("Меню готово к настройке часов тестовой попытки", () => FindActive<PlayButton>() != null);
+            clock = new TestClock();
+            project = ProjectContext.Instance.Container;
+            project.BindInstance<Func<double>>(clock.Read).WhenInjectedInto<LevelTimer>();
+        }
+
         yield return WaitUntil("Нажать Play в меню", () =>
             SceneManager.GetActiveScene().name == Constants.Scenes.MenuScene &&
             Click(FindActive<PlayButton>()?.GetComponent<Button>()));
@@ -360,9 +407,10 @@ public sealed class SurvivalBattlePlayModeTests
             if (holder?.HeroRx.Value == null)
                 return false;
 
-            capture(new Attempt(scene, services, holder));
+            capture(new Attempt(scene, services, holder, clock));
             return true;
         });
+        project?.Unbind<Func<double>>();
     }
 
     private static void AssertFresh(Attempt attempt, HashSet<Guid> seenRunIds)
@@ -372,8 +420,8 @@ public sealed class SurvivalBattlePlayModeTests
         Assert.That(seenRunIds.Add(spec.RunId), Is.True, $"Идентификатор попытки {spec.RunId} использован повторно.");
         Assert.That(spec.LevelKey, Is.EqualTo(Constants.Scenes.SurvivalLevelScene));
         Assert.That(spec.DurationSeconds, Is.EqualTo(120));
-        Assert.That(attempt.Timer.Duration.TotalSeconds, Is.EqualTo(spec.DurationSeconds));
-        Assert.That(attempt.Timer.IsOverRx.Value, Is.False);
+        Assert.That(attempt.Timer.RemainingSeconds, Is.InRange(0.01, spec.DurationSeconds));
+        Assert.That(attempt.Hud.text, Is.EqualTo(Math.Ceiling(attempt.Timer.RemainingSeconds).ToString()));
         AssertActive(attempt);
     }
 
@@ -390,10 +438,15 @@ public sealed class SurvivalBattlePlayModeTests
     private static IEnumerator RejectStaleTimer(Attempt previous, Attempt current)
     {
         Assert.That(previous.Timer, Is.Not.SameAs(current.Timer));
-        Assert.That(previous.Timer.IsOverRx.Value, Is.False, "Для проверки запоздалого сигнала нужен ещё не истёкший таймер попытки с поражением.");
-        Expire(previous.Timer);
+        var previousRemainder = previous.Timer.RemainingSeconds;
+        Assert.That(previousRemainder, Is.GreaterThan(0));
+        previous.Clock.Advance(previousRemainder + 1);
+        previous.Timer.Resume();
+        ((ITickable)previous.Timer).Tick();
+        previous.Run.ReportTimeExpired(Time.frameCount);
         yield return ObserveFor("Старый таймер: новая попытка остаётся активной", () =>
         {
+            Assert.That(previous.Timer.RemainingSeconds, Is.EqualTo(previousRemainder));
             AssertFinished(previous, BattleOutcome.Defeat, "запоздалое истечение таймера предыдущей попытки");
             AssertActive(current);
         });
@@ -415,8 +468,16 @@ public sealed class SurvivalBattlePlayModeTests
         ExecuteEvents.Execute(joystick.gameObject, gesture, ExecuteEvents.dragHandler);
         Assert.That(joystick.Direction.x, Is.GreaterThan(0), label);
 
+        double remainder = 0;
+        var timeScale = Time.timeScale;
         yield return WaitUntil($"{label} — открыть Settings вторым указателем", () =>
-            ClickThroughRaycast(FindActive<SettingsButton>()?.GetComponent<Button>(), 2));
+        {
+            if (!ClickThroughRaycast(FindActive<SettingsButton>()?.GetComponent<Button>(), 2))
+                return false;
+
+            remainder = attempt.Timer.RemainingSeconds;
+            return true;
+        });
         SettingsPopup popup = null;
         yield return WaitUntil($"{label} — появление окна", () =>
         {
@@ -433,7 +494,8 @@ public sealed class SurvivalBattlePlayModeTests
         Assert.That(joystick.Direction.y, Is.LessThan(0), label);
         ExecuteEvents.Execute(joystick.gameObject, gesture, ExecuteEvents.pointerUpHandler);
         Assert.That(joystick.Direction, Is.EqualTo(Vector2.zero), label);
-        AssertActive(attempt);
+        yield return ObservePause(attempt, remainder, timeScale, label, () =>
+            Assert.That(FindActive<SettingsPopup>(), Is.SameAs(popup)));
 
         yield return WaitUntil($"{label} — нажать Resume", () => ClickThroughRaycast(FindButton(popup, "ResumeButton"), 2));
         yield return WaitUntil($"{label} — закрытие окна", () => popup == null);
@@ -447,7 +509,22 @@ public sealed class SurvivalBattlePlayModeTests
             Assert.That(attempt.Run.IsLeaving, Is.False, label);
             AssertActive(attempt);
         });
-        TestContext.Progress.WriteLine($"Survival {label} — продолжилась та же попытка");
+        Assert.That(attempt.Timer.RemainingSeconds, Is.LessThan(remainder), label);
+        TestContext.Progress.WriteLine($"Survival {label} — остаток {remainder:F3} с сохранён на паузе и уменьшается после Resume");
+    }
+
+    private static IEnumerator ObservePause(Attempt attempt, double remainder, float timeScale, string label, Action checkWindow)
+    {
+        var until = Time.realtimeSinceStartupAsDouble + PauseObservationSeconds;
+        yield return WaitUntil($"{label}: таймер остаётся на паузе две секунды", () =>
+        {
+            Assert.That(attempt.Timer.RemainingSeconds, Is.EqualTo(remainder), label);
+            Assert.That(attempt.Hud.text, Is.EqualTo(Math.Ceiling(remainder).ToString()), label);
+            Assert.That(Time.timeScale, Is.EqualTo(timeScale), label);
+            AssertActive(attempt);
+            checkWindow();
+            return Time.realtimeSinceStartupAsDouble >= until;
+        }, 5);
     }
 
     private static IEnumerator ExpireDuringDeathAnimation(Attempt attempt, double startedAt)
@@ -459,12 +536,17 @@ public sealed class SurvivalBattlePlayModeTests
 
         Assert.That(Time.timeAsDouble - startedAt, Is.LessThan(DeathAnimationSeconds));
         Assert.That(ResultPopups(), Is.Empty);
-        Assert.That(attempt.Timer.IsOverRx.Value, Is.False);
+        var remainder = attempt.Timer.RemainingSeconds;
+        Assert.That(remainder, Is.GreaterThan(0));
         var timerFrame = Time.frameCount;
-        Expire(attempt.Timer);
+        attempt.Clock.Advance(remainder + 1);
+        attempt.Timer.Resume();
+        ((ITickable)attempt.Timer).Tick();
+        attempt.Run.ReportTimeExpired(timerFrame);
+        Assert.That(attempt.Timer.RemainingSeconds, Is.EqualTo(remainder));
         Assert.That(attempt.Run.Result, Is.SameAs(committed));
         AssertFinished(attempt, BattleOutcome.Defeat, "истечение во время анимации смерти");
-        TestContext.Progress.WriteLine($"Survival: таймер истёк в кадре {timerFrame} до появления окна поражения");
+        TestContext.Progress.WriteLine($"Survival: таймер остановлен и сигнал в кадре {timerFrame} не меняет поражение");
     }
 
     private static void TriggerResult(Attempt attempt, Trigger trigger)
@@ -474,8 +556,11 @@ public sealed class SurvivalBattlePlayModeTests
         if (trigger == Trigger.Timeout || trigger == Trigger.TimeoutThenDeath)
         {
             timerFrame = Time.frameCount;
-            Expire(attempt.Timer);
+            Expire(attempt);
         }
+
+        if (trigger == Trigger.DeathThenTimeout)
+            AdvanceClockToRemainder(attempt, -0.125);
 
         if (trigger != Trigger.Timeout)
         {
@@ -489,7 +574,10 @@ public sealed class SurvivalBattlePlayModeTests
         if (trigger == Trigger.DeathThenTimeout)
         {
             timerFrame = Time.frameCount;
-            Expire(attempt.Timer);
+            var remainder = attempt.Timer.RemainingSeconds;
+            ((ITickable)attempt.Timer).Tick();
+            Assert.That(attempt.Timer.RemainingSeconds, Is.EqualTo(remainder));
+            attempt.Run.ReportTimeExpired(timerFrame.Value);
         }
 
         if (timerFrame.HasValue && deathFrame.HasValue)
@@ -498,11 +586,17 @@ public sealed class SurvivalBattlePlayModeTests
             $"кадр смертельного урона {deathFrame?.ToString() ?? "—"}");
     }
 
-    private static void Expire(TimerData timer)
+    private static void AdvanceClockToRemainder(Attempt attempt, double remainder)
     {
-        timer.SubtractDuration(timer.Duration);
-        timer.Tick();
-        Assert.That(timer.IsOverRx.Value, Is.True, "Таймер должен перейти в состояние истечения.");
+        ((ITickable)attempt.Timer).Tick();
+        attempt.Clock.Advance(attempt.Timer.RemainingSeconds - remainder);
+    }
+
+    private static void Expire(Attempt attempt)
+    {
+        AdvanceClockToRemainder(attempt, -0.125);
+        ((ITickable)attempt.Timer).Tick();
+        Assert.That(attempt.Timer.RemainingSeconds, Is.Zero, "Таймер должен зафиксировать истечение.");
     }
 
     private static void AssertFinished(Attempt attempt, BattleOutcome expected, string scenario)
@@ -612,22 +706,35 @@ public sealed class SurvivalBattlePlayModeTests
         public readonly DiContainer Services;
         public readonly IBattleRun Run;
         public readonly IHeroHolder Holder;
-        public readonly TimerData Timer;
+        public readonly LevelTimer Timer;
+        public readonly TMP_Text Hud;
+        public readonly TestClock Clock;
         public readonly List<(BattleResult Published, BattlePhase PhaseAtPublish, BattleResult ResultAtPublish)> Events = new();
 
-        public Attempt(Scene scene, DiContainer services, IHeroHolder holder)
+        public Attempt(Scene scene, DiContainer services, IHeroHolder holder, TestClock clock)
         {
             Scene = scene;
             Services = services;
             Run = services.Resolve<IBattleRun>();
             Holder = holder;
-            Timer = services.Resolve<LevelTimer>().Timer;
+            Timer = services.Resolve<LevelTimer>();
+            Clock = clock;
+            using var view = new SerializedObject(FindActive<LevelTimerView>());
+            Hud = (TMP_Text)view.FindProperty("_timerText").objectReferenceValue;
             _subscription = services.Resolve<IEventBus>().Subscribe<BattleResult>(Capture, services.Resolve<ILifetime>());
         }
 
         private void Capture(BattleResult result) => Events.Add((result, Run.Phase, Run.Result));
 
         public void Dispose() => _subscription.Dispose();
+    }
+
+    private sealed class TestClock
+    {
+        private double _offset;
+
+        public double Read() => Time.unscaledTimeAsDouble + _offset;
+        public void Advance(double seconds) => _offset += seconds;
     }
 
     private sealed class WindowLoads : IResourceLoadService

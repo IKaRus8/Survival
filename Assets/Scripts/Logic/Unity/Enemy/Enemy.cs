@@ -26,17 +26,15 @@ namespace Logic.Unity.Enemy
         private Animator _animator;
         
         private CancellationTokenSource _attackCancellationTokenSource;
-        private UniTaskCompletionSource _currentAttackCompletionSource;
         private EnemyAttackProcessView _attackProcessView;
         private Transform _transform;
-        private bool _isAttackProcess;
         private TweenerCore<Quaternion,Quaternion,NoOptions> _currentRotationTween;
 
         public abstract string Id { get; }
         public float Health { get; private set; }
         public bool IsDead { get; private set; }
 
-        public bool IsAttack => _isAttackProcess;
+        public bool IsAttack => _attackCancellationTokenSource != null;
         public IEnemyModel Model { get; private set; }
 
         public IAttackModel EnemyAttackModel { get; private set; }
@@ -83,21 +81,34 @@ namespace Logic.Unity.Enemy
             _currentRotationTween = _transform.DORotateQuaternion(targetRotation, RotateDuration);
         }
 
-        public virtual async UniTask AttackPrepare()
+        public virtual UniTask AttackPrepare()
         {
-            _isAttackProcess = true;
+            _attackCancellationTokenSource = new CancellationTokenSource();
             _animator.SetTrigger(_attack);
-    
-            // Задержка перед запуском снаряда
-            await UniTask.Delay(400);
+
+            return UniTask.Delay(400, cancellationToken: _attackCancellationTokenSource.Token);
         }
 
         public virtual async UniTask Attack()
         {
-            await _attackProcessView.Attack();
-            
-            _isAttackProcess = false;
-            _animator.ResetTrigger(_attack);
+            var attack = _attackCancellationTokenSource;
+            if (attack == null)
+                return;
+
+            try
+            {
+                await _attackProcessView.Attack(attack.Token).SuppressCancellationThrow();
+            }
+            finally
+            {
+                if (ReferenceEquals(attack, _attackCancellationTokenSource))
+                {
+                    _attackCancellationTokenSource = null;
+                    attack.Dispose();
+                    if (_animator != null)
+                        _animator.ResetTrigger(_attack);
+                }
+            }
         }
 
         public void TakeDamage(float damage)
@@ -118,6 +129,7 @@ namespace Logic.Unity.Enemy
 
         public virtual void ReInitialize()
         {
+            CancelAttack();
             Health = Model.Health;
             IsDead = false;
             _animator.ResetTrigger(_die);
@@ -142,9 +154,13 @@ namespace Logic.Unity.Enemy
 
         public void CancelAttack()
         {
-            _isAttackProcess = false;
-            
-            _attackProcessView.CancelAttack();
+            var attack = _attackCancellationTokenSource;
+            if (attack == null)
+                return;
+
+            _attackCancellationTokenSource = null;
+            attack.Cancel();
+            attack.Dispose();
         }
 
         private void Blink(Color blinkColor)
@@ -155,8 +171,7 @@ namespace Logic.Unity.Enemy
         private void OnDestroy()
         {
             _currentRotationTween?.Kill();
-            _attackCancellationTokenSource?.Cancel();
-            _attackCancellationTokenSource?.Dispose();
+            CancelAttack();
         }
     }
 }
