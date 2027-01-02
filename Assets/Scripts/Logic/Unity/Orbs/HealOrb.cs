@@ -3,6 +3,7 @@ using Data.Interfaces.Enums;
 using DG.Tweening;
 using Logic.Interfaces.Unity;
 using UnityEngine;
+using OperationCanceledException = System.OperationCanceledException;
 
 namespace Logic.Unity.Orbs
 {
@@ -51,15 +52,17 @@ namespace Logic.Unity.Orbs
 
             _sequence?.Kill();
 
+            var reachedTarget = false;
             _sequence = DOTween.Sequence()
                 .Append(transform.DOMove(mid, FlightDuration * 0.5f).SetEase(Ease.OutQuad))
-                .Append(transform.DOMove(endPosition, FlightDuration * 0.5f).SetEase(Ease.InQuad));
+                .Append(transform.DOMove(endPosition, FlightDuration * 0.5f).SetEase(Ease.InQuad))
+                .OnComplete(() => reachedTarget = true);
             
             await _sequence.AsyncWaitForCompletion();
-            if (this != null)
-            {
-                DestroyOrb();
-            }
+            if (!reachedTarget || this == null)
+                throw new OperationCanceledException();
+
+            DestroyOrb();
         }
 
         public void DestroyOrb()

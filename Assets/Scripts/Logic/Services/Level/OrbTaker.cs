@@ -3,6 +3,8 @@ using System.Threading;
 using Core.ResourceLoader.Interfaces;
 using Cysharp.Threading.Tasks;
 using Data.Interfaces.Enums;
+using Features.Battle.Data.Models;
+using Features.Battle.Interfaces;
 using Logic.Interfaces.Providers.Level;
 using Logic.Interfaces.Services.Level;
 using Logic.Interfaces.Services.Player;
@@ -11,6 +13,7 @@ using Logic.Interfaces.Unity.Player;
 using Logic.RuntimeData.Rectangles;
 using R3;
 using Utilities.Extensions;
+using Zenject;
 
 namespace Logic.Services.Level
 {
@@ -18,17 +21,24 @@ namespace Logic.Services.Level
     {
         private readonly IOrbsProvider _orbsProvider;
         private readonly IDisposable _heroSubscription;
-        private readonly CancellationToken _sceneCancellation;
+        private readonly CancellationTokenSource _lifetime;
+        private readonly CancellationToken _lifetimeToken;
+        private readonly IBattleRun _battleRun;
 
         private IDisposable _tickSubscription;
         private IHero _hero;
+        private int _heroVersion;
         private bool _paused;
         private bool _disposed;
 
-        public OrbTaker(IOrbsProvider orbsProvider, IHeroHolder heroHolder, ILifetime sceneLifetime)
+        /// <summary>Связывает подбор сфер с героем, сценой и текущей попыткой.</summary>
+        public OrbTaker(IOrbsProvider orbsProvider, IHeroHolder heroHolder, ILifetime sceneLifetime,
+            [InjectOptional] IBattleRun battleRun)
         {
             _orbsProvider = orbsProvider;
-            _sceneCancellation = sceneLifetime.CancellationToken;
+            _lifetime = CancellationTokenSource.CreateLinkedTokenSource(sceneLifetime.CancellationToken);
+            _lifetimeToken = _lifetime.Token;
+            _battleRun = battleRun;
             _heroSubscription = heroHolder.HeroRx.Subscribe(OnHeroChanged);
         }
 
@@ -46,35 +56,56 @@ namespace Logic.Services.Level
 
         private void OnHeroChanged(IHero hero)
         {
+            _heroVersion++;
             _hero = hero;
+            StopTicks();
             UpdateSubscription();
         }
 
         private void UpdateSubscription()
         {
-            _tickSubscription?.Dispose();
-            _tickSubscription = null;
-            if (!_disposed && !_paused && IsAvailable(_hero))
+            if (!_paused && IsAvailable(_hero))
             {
-                _tickSubscription = Observable.Interval(TimeSpan.FromSeconds(1)).Subscribe(Tick);
+                _tickSubscription ??= Observable.Interval(TimeSpan.FromSeconds(1)).Subscribe(Tick);
+            }
+            else
+            {
+                StopTicks();
             }
         }
 
+        private void StopTicks()
+        {
+            _tickSubscription?.Dispose();
+            _tickSubscription = null;
+        }
+
+        private bool IsSceneActive => !_disposed && !_lifetimeToken.IsCancellationRequested;
+
         private bool IsAvailable(IHero hero) =>
-            !_disposed && !_sceneCancellation.IsCancellationRequested &&
-            hero != null && !hero.IsDead && hero.Transform != null;
+            IsSceneActive &&
+            (_battleRun == null || (_battleRun.Phase == BattlePhase.Active && !_battleRun.IsLeaving)) &&
+            hero != null && (hero is not UnityEngine.Object heroObject || heroObject != null) &&
+            !hero.IsDead && hero.Transform != null;
 
         private void Tick(Unit _)
         {
             var hero = _hero;
-            if (!IsAvailable(hero))
+            if (_paused || !IsAvailable(hero))
             {
+                StopTicks();
                 return;
             }
 
             var heroRectangle = new Rectangle(hero.Position, 4f);
             foreach (var orb in _orbsProvider.Orbs.ToArray())
             {
+                if (orb == null || (orb is UnityEngine.Object orbObject && orbObject == null))
+                {
+                    _orbsProvider.RemoveOrb(orb);
+                    continue;
+                }
+
                 if (orb.IsTaken)
                 {
                     continue;
@@ -91,18 +122,29 @@ namespace Logic.Services.Level
         private async UniTask TakeOrb(IOrb orb, IHero hero)
         {
             var orbType = orb.OrbType;
+            var heroVersion = _heroVersion;
             try
             {
-                await orb.FlyTo(hero.Position).AttachExternalCancellation(_sceneCancellation);
-                if (ReferenceEquals(hero, _hero) && IsAvailable(hero))
-                {
-                    ApplyOrbEffect(orbType, hero);
-                }
+                await orb.FlyTo(hero.Position).AttachExternalCancellation(_lifetimeToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
             }
             finally
             {
-                _orbsProvider.RemoveOrb(orb);
+                if (IsSceneActive)
+                    _orbsProvider.RemoveOrb(orb);
             }
+
+            if (_paused && CanApply())
+                await UniTask.WaitWhile(() => _paused && CanApply(), cancellationToken: _lifetimeToken)
+                    .SuppressCancellationThrow();
+
+            if (!_paused && CanApply())
+                ApplyOrbEffect(orbType, hero);
+
+            bool CanApply() => heroVersion == _heroVersion && IsAvailable(hero);
         }
 
         private static void ApplyOrbEffect(OrbTypes orbType, IHero hero)
@@ -122,9 +164,14 @@ namespace Logic.Services.Level
 
         public void Dispose()
         {
+            if (_disposed)
+                return;
+
             _disposed = true;
             _heroSubscription.Dispose();
-            _tickSubscription?.Dispose();
+            StopTicks();
+            _lifetime.Cancel();
+            _lifetime.Dispose();
         }
     }
 }

@@ -1,20 +1,24 @@
 ---
 id: SURV-4
 title: Привязать таймер, паузу и ресурсы к попытке
-status: ToDo
+status: Review
 assignee: []
 created_date: '2026-12-30T16:07:00Z'
-updated_date: '2027-01-02T08:52:00Z'
+updated_date: '2027-01-02T11:08:00Z'
 labels: []
 dependencies:
   - SURV-3
   - SURV-10
 references:
-  - Assets/Scripts/Logic/Services/TimerService.cs
   - Assets/Scripts/Logic/Services/Level/LevelTimer.cs
   - Assets/Scripts/Logic/Services/Level/PauseService.cs
   - Assets/Scripts/Logic/Services/SceneLoader.cs
   - Assets/Scripts/Logic/Services/Level/LevelPrefabCache.cs
+  - Assets/Scripts/Editor/SurvivalBattlePlayModeTests.cs
+  - Assets/Scripts/UI/View/LevelTimerView.cs
+  - Assets/Scripts/Editor/SurvivalScenePlayModeTests.cs
+  - Assets/Scripts/Editor/SurvivalDeferredActionTests.cs
+  - Assets/Scripts/Editor/LevelTimerTests.cs
 documentation:
   - docs/project-architecture.md
 priority: high
@@ -38,7 +42,7 @@ ordinal: 4000
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 На каждой попытке один таймер с базовой длительностью. Два цикла Settings → Resume соблюдают согласованное правило отсчёта и не размножают обработчики.
-- [ ] #2 После завершения, выхода из уровня и повторного входа таймеры, подписки и асинхронные операции прежней попытки не меняют состояние новой.
-- [ ] #3 Каждый дескриптор уровня освобождается своим владельцем, в том числе при отмене или выходе до окончания загрузки. После двух возвратов в меню количество таких дескрипторов возвращается к исходному для меню.
+- [x] #1 На каждой попытке один таймер с базовой длительностью. Два цикла Settings → Resume соблюдают согласованное правило отсчёта и не размножают обработчики.
+- [x] #2 После завершения, выхода из уровня и повторного входа таймеры, подписки и асинхронные операции прежней попытки не меняют состояние новой.
+- [x] #3 Каждый дескриптор уровня освобождается своим владельцем, в том числе при отмене или выходе до окончания загрузки. После двух возвратов в меню количество таких дескрипторов возвращается к исходному для меню.
 <!-- AC:END -->

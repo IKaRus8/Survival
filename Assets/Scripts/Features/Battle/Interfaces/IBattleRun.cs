@@ -18,6 +18,9 @@ namespace Features.Battle.Interfaces
         /// <summary>Игрок начал уход из попытки или её сцена завершила работу.</summary>
         bool IsLeaving { get; }
 
+        /// <summary>Разрешает Settings и возобновление боя, пока попытка идёт и время ещё не истекло.</summary>
+        bool CanPause { get; }
+
         /// <summary>Принимает кадр Unity, в котором истекло время. Победа определяется после этого кадра.</summary>
         void ReportTimeExpired(int frame);
 

@@ -217,10 +217,10 @@ public sealed class SurvivalResourcePlayModeTests
             }
             Assert.That(timerText, Is.Not.Null, "HUD должен ссылаться на текст отсчёта.");
 
-            var timer = services.Resolve<LevelTimer>().Timer;
+            var timer = services.Resolve<LevelTimer>();
             yield return WaitFor("HUD показывает текущее время новой попытки", () =>
             {
-                var secondsLeft = timer.SecondLeftRx.Value;
+                var secondsLeft = (int)Math.Ceiling(timer.RemainingSeconds);
                 return view.isActiveAndEnabled && timerText.isActiveAndEnabled &&
                        secondsLeft > 0 && timerText.text == secondsLeft.ToString();
             });

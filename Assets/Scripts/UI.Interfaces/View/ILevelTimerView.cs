@@ -1,9 +1,9 @@
-using Logic.RuntimeData;
-
 namespace UI.Interfaces.View
 {
+    /// <summary>Отображает оставшееся время попытки в HUD.</summary>
     public interface ILevelTimerView
     {
-        void Show(TimerData timerData);
+        /// <summary>Показывает остаток в целых секундах, округлённых вверх.</summary>
+        void Show(int secondsRemaining);
     }
 }
