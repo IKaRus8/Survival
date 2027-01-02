@@ -6,9 +6,12 @@ using Features.Battle.Interfaces;
 using Features.Battle.Services;
 using Features.Levels.Data.Models;
 using Features.Levels.Interfaces;
+using Logic.Interfaces.Presenters;
 using Logic.Interfaces.Services.Level;
+using Logic.Presenters;
 using Logic.Services.Level;
 using NUnit.Framework;
+using R3;
 using UI.Interfaces.View;
 using UnityEngine;
 using Zenject;
@@ -19,11 +22,18 @@ public sealed class LevelTimerTests
     public void TimerKeepsFractionalRemainderAcrossTwoPausesAndSignalsZeroOnce()
     {
         var run = new RecordingRun();
-        var view = new RecordingView();
         var time = 0d;
-        using var timer = new LevelTimer(view, run, () => time);
+        using var timer = new LevelTimer(run, () => time);
+        var values = new List<int>();
+        var expiryCountAtZero = 0;
+        using var subscription = timer.RemainingSecondsRx.Subscribe(seconds =>
+        {
+            values.Add(seconds);
+            if (seconds == 0)
+                expiryCountAtZero = run.ExpiryFrames.Count;
+        });
         var tickable = (ITickable)timer;
-        Assert.That(view.Values, Is.EqualTo(new[] { 120 }));
+        Assert.That(values, Is.EqualTo(new[] { 120 }));
 
         time = 2.5;
         timer.Resume();
@@ -32,14 +42,14 @@ public sealed class LevelTimerTests
         timer.Pause();
         tickable.Tick();
         Assert.That(timer.RemainingSeconds, Is.EqualTo(117.5));
-        Assert.That(view.Values, Is.EqualTo(new[] { 120, 118 }));
+        Assert.That(values, Is.EqualTo(new[] { 120, 118 }));
 
         timer.Resume();
         time = 219.75;
         timer.Resume();
         timer.Pause();
         Assert.That(timer.RemainingSeconds, Is.EqualTo(0.25));
-        Assert.That(view.Values, Is.EqualTo(new[] { 120, 118, 1 }));
+        Assert.That(values, Is.EqualTo(new[] { 120, 118, 1 }));
 
         time = 500;
         tickable.Tick();
@@ -58,17 +68,19 @@ public sealed class LevelTimerTests
         timer.Pause();
         timer.Resume();
         Assert.That(timer.RemainingSeconds, Is.Zero);
-        Assert.That(view.Values, Is.EqualTo(new[] { 120, 118, 1, 0 }));
+        Assert.That(values, Is.EqualTo(new[] { 120, 118, 1, 0 }));
         Assert.That(run.ExpiryFrames, Is.EqualTo(new[] { Time.frameCount }));
+        Assert.That(expiryCountAtZero, Is.EqualTo(1));
     }
 
     [Test]
     public void DisposedTimerIgnoresLateTickAndResume()
     {
         var run = new RecordingRun();
-        var view = new RecordingView();
         var time = 0d;
-        using var timer = new LevelTimer(view, run, () => time);
+        using var timer = new LevelTimer(run, () => time);
+        var values = new List<int>();
+        using var subscription = timer.RemainingSecondsRx.Subscribe(values.Add);
         timer.Pause();
 
         timer.Dispose();
@@ -77,8 +89,62 @@ public sealed class LevelTimerTests
         time = 120;
         ((ITickable)timer).Tick();
 
-        Assert.That(view.Values, Is.EqualTo(new[] { 120 }));
+        Assert.That(values, Is.EqualTo(new[] { 120 }));
         Assert.That(run.ExpiryFrames, Is.Empty);
+    }
+
+    [Test]
+    public void HudRebindShowsCurrentSnapshotAndOnlyUpdatesCurrentView()
+    {
+        var run = new RecordingRun();
+        var time = 0d;
+        using var timer = new LevelTimer(run, () => time);
+        var firstView = new RecordingView();
+        var secondView = new RecordingView();
+        using var presenter = new BattleHudPresenter(timer, run, firstView);
+        ((IInitializable)presenter).Initialize();
+        Assert.That(firstView.Snapshots.Count, Is.EqualTo(1));
+        Assert.That(firstView.Snapshots[0].RunId, Is.EqualTo(run.Spec.RunId));
+        Assert.That(firstView.Snapshots[0].RemainingSeconds, Is.EqualTo(120));
+
+        time = 2.5;
+        ((ITickable)timer).Tick();
+        presenter.Bind(secondView);
+        presenter.Bind(secondView);
+        Assert.That(secondView.Snapshots.Count, Is.EqualTo(1));
+        Assert.That(secondView.Snapshots[0].RunId, Is.EqualTo(run.Spec.RunId));
+        Assert.That(secondView.Snapshots[0].RemainingSeconds, Is.EqualTo(118));
+
+        time = 120;
+        ((ITickable)timer).Tick();
+        Assert.That(firstView.Snapshots.Count, Is.EqualTo(2));
+        Assert.That(firstView.Snapshots[1].RemainingSeconds, Is.EqualTo(118));
+        Assert.That(secondView.Snapshots.Count, Is.EqualTo(2));
+        Assert.That(secondView.Snapshots[0].RemainingSeconds, Is.EqualTo(118));
+        Assert.That(secondView.Snapshots[1].RunId, Is.EqualTo(run.Spec.RunId));
+        Assert.That(secondView.Snapshots[1].RemainingSeconds, Is.Zero);
+    }
+
+    [Test]
+    public void DisposedHudReleasesSubscriptionAndIgnoresLateBind()
+    {
+        var run = new RecordingRun();
+        var time = 0d;
+        using var timer = new LevelTimer(run, () => time);
+        var view = new RecordingView();
+        using var presenter = new BattleHudPresenter(timer, run, view);
+        ((IInitializable)presenter).Initialize();
+        presenter.Dispose();
+        presenter.Dispose();
+
+        var lateView = new RecordingView();
+        presenter.Bind(lateView);
+        time = 2.5;
+        ((ITickable)timer).Tick();
+
+        Assert.That(timer.RemainingSecondsRx.CurrentValue, Is.EqualTo(118));
+        Assert.That(view.Snapshots.Count, Is.EqualTo(1));
+        Assert.That(lateView.Snapshots, Is.Empty);
     }
 
     [TestCase(BattleOutcome.Quit)]
@@ -141,8 +207,8 @@ public sealed class LevelTimerTests
 
     private sealed class RecordingView : ILevelTimerView
     {
-        public List<int> Values { get; } = new();
-        public void Show(int secondsRemaining) => Values.Add(secondsRemaining);
+        public List<BattleHudSnapshot> Snapshots { get; } = new();
+        public void Show(BattleHudSnapshot snapshot) => Snapshots.Add(snapshot);
     }
 
     private sealed class RecordingPauseHandler : IPauseHandler

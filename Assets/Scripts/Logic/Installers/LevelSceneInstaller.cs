@@ -6,6 +6,7 @@ using Logic.Interfaces.Providers.Level.Enemies;
 using Logic.Interfaces.Services;
 using Logic.Interfaces.Services.Level;
 using Logic.Interfaces.Services.Level.Hero;
+using Logic.Presenters;
 using Logic.Providers.Level;
 using Logic.Providers.Level.Enemies;
 using Logic.Providers.Level.Projectiles;
@@ -54,6 +55,7 @@ namespace Logic.Installers
                 .WithArguments(Constants.Settings.Spawn.LevelSpawnSettings);
             Container.BindInterfacesTo<BattleRun>().AsSingle().NonLazy();
             Container.BindInterfacesAndSelfTo<LevelTimer>().AsSingle().NonLazy();
+            Container.BindInterfacesAndSelfTo<BattleHudPresenter>().AsSingle();
             Container.BindInterfacesAndSelfTo<OrbLifetime>().AsSingle();
             Container.Bind<OrbSystem>().AsSingle().NonLazy();
             Container.Bind<IOrbSpawner>().To<OrbSpawner>().AsSingle();

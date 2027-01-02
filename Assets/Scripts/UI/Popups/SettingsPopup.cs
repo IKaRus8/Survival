@@ -1,7 +1,10 @@
 using System;
+using Logic.Interfaces.Presenters;
+using R3;
 using Utilities;
 using UI.Interfaces.Popups;
 using UnityEngine;
+using UnityEngine.Events;
 using UnityEngine.UI;
 
 namespace UI.Popups
@@ -14,20 +17,18 @@ namespace UI.Popups
         [SerializeField, RequiredReference]
         private Button _menuButton;
 
-        private Action _resume;
-        private Action _toMenu;
-
         /// <inheritdoc/>
-        public void Bind(Action resume, Action toMenu)
+        public IDisposable Bind(Action<ResumeBattle> resume, Action<BackToMenu> toMenu)
         {
-            _resume = resume;
-            _toMenu = toMenu;
-        }
-
-        private void Awake()
-        {
-            _resumeButton.onClick.AddListener(() => _resume?.Invoke());
-            _menuButton.onClick.AddListener(() => _toMenu?.Invoke());
+            UnityAction resumeClick = () => resume(new ResumeBattle());
+            UnityAction menuClick = () => toMenu(new BackToMenu());
+            _resumeButton.onClick.AddListener(resumeClick);
+            _menuButton.onClick.AddListener(menuClick);
+            return Disposable.Create(() =>
+            {
+                _resumeButton.onClick.RemoveListener(resumeClick);
+                _menuButton.onClick.RemoveListener(menuClick);
+            });
         }
     }
 }

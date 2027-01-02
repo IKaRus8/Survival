@@ -136,7 +136,7 @@ public sealed class SurvivalBattlePlayModeTests
                     TriggerResult(attempt, trigger);
                     if (trigger == Trigger.Timeout)
                     {
-                        var settings = attempt.Services.Resolve<ISettingsPopupPresenter>().Show();
+                        var settings = attempt.Services.Resolve<ISettingsPopupPresenter>().Open(new OpenSettings());
                         Assert.That(attempt.Run.CanPause, Is.False);
                         Assert.That(settings.Status, Is.EqualTo(UniTaskStatus.Succeeded));
                         settings.GetAwaiter().GetResult();
@@ -170,7 +170,9 @@ public sealed class SurvivalBattlePlayModeTests
                         Assert.That(FindActive<SettingsPopup>(), Is.Null, trigger.ToString());
                         popup = popups[0];
                         Assert.That(popup.gameObject.scene, Is.EqualTo(attempt.Scene));
-                        Assert.That(popup.Result, Is.EqualTo(attempt.Run.Result), trigger.ToString());
+                        Assert.That(popup.Result, Is.SameAs(attempt.Run.Result), trigger.ToString());
+                        var title = popup.GetComponentsInChildren<TMP_Text>().Single(text => text.name == "Title");
+                        Assert.That(title.text, Is.EqualTo(expected.ToString()), trigger.ToString());
                         AssertFinished(attempt, expected, trigger.ToString());
                         if (expected == BattleOutcome.Defeat)
                             Assert.That(shownAt, Is.GreaterThanOrEqualTo(DeathAnimationSeconds - 0.01),
@@ -215,7 +217,7 @@ public sealed class SurvivalBattlePlayModeTests
         yield return WaitUntil("Нажать Settings", () => Click(FindActive<SettingsButton>()?.GetComponent<Button>()));
         yield return WaitUntil("Пакет загрузил префаб, показ ещё ожидает", () => resources.IsWaiting);
         Assert.That(FindActive<SettingsPopup>(), Is.Null);
-        var duplicate = first.Services.Resolve<ISettingsPopupPresenter>().Show();
+        var duplicate = first.Services.Resolve<ISettingsPopupPresenter>().Open(new OpenSettings());
         Assert.That(duplicate.Status, Is.EqualTo(UniTaskStatus.Succeeded), "Повторный запрос должен завершиться сразу.");
         duplicate.GetAwaiter().GetResult();
         Assert.That(resources.SettingsRequests, Is.EqualTo(1));
@@ -323,7 +325,7 @@ public sealed class SurvivalBattlePlayModeTests
         if (resultWindow)
         {
             Expire(second);
-            yield return WaitUntil("Открыть Game over в новой попытке", () => ResultPopups().Length > 0);
+            yield return WaitUntil("Открыть Victory в новой попытке", () => ResultPopups().Length > 0);
             AssertFinished(second, BattleOutcome.Victory, "Итог новой попытки");
             Assert.That(AssertSinglePopup(second.Scene).Result, Is.SameAs(second.Run.Result));
         }

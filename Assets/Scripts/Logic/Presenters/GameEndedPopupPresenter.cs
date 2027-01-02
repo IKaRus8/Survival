@@ -15,7 +15,7 @@ using Zenject;
 
 namespace Logic.Presenters
 {
-    public class GameEndedPopupPresenter : IGameEndedPopupPresenter, IInitializable
+    public class GameEndedPopupPresenter : IGameEndedPopupPresenter, IInitializable, IDisposable
     {
         private static readonly ScreenDefinition<IGameEndedPopup> Screen = new("GameEndedPopup", ScreenKind.Popup);
 
@@ -26,7 +26,13 @@ namespace Logic.Presenters
         private readonly IEventBus _events;
         private readonly ILifetime _lifetime;
         private readonly IBattleRun _battleRun;
+        private IDisposable _battleSubscription;
+        private IGameEndedPopup _popup;
+        private IDisposable _commands;
+        private IDisposable _closeSubscription;
+        private int _bindingId;
         private bool _showRequested;
+        private bool _disposed;
 
         public GameEndedPopupPresenter(
             IScreenManager screens,
@@ -50,18 +56,19 @@ namespace Logic.Presenters
         public void Initialize()
         {
             if (_battleRun != null)
-                _events.Subscribe<BattleResult>(OnBattleFinished, _lifetime);
+                _battleSubscription = _events.Subscribe<BattleResult>(OnBattleFinished, _lifetime);
         }
 
         /// <inheritdoc/>
-        public UniTask ShowPopup() => _battleRun == null ? ShowResult(null) : UniTask.CompletedTask;
+        public UniTask ShowPopup() => _battleRun == null ? ShowResult(new ShowBattleResult(null)) : UniTask.CompletedTask;
 
-        private async UniTask ShowResult(BattleResult result)
+        private async UniTask ShowResult(ShowBattleResult command)
         {
             if (_showRequested || !CanShow())
                 return;
 
             _showRequested = true;
+            var result = command.Result;
             _settings.EndBattle(result?.Outcome ?? BattleOutcome.Defeat);
             var token = _lifetime.CancellationToken;
             if (result?.Outcome == BattleOutcome.Defeat &&
@@ -74,41 +81,84 @@ namespace Logic.Presenters
             try
             {
                 var popup = await _screens.ShowAsync(Screen, token);
+                if (popup == null)
+                    return;
+
                 if (!CanShow())
                 {
-                    popup?.Close();
+                    popup.Close();
                     return;
                 }
 
-                popup?.Bind(result, BackToMenu);
+                _popup = popup;
+                var bindingId = ++_bindingId;
+                _closeSubscription = popup.SubscribeClose(() => ReleaseBinding(bindingId));
+                _commands = popup.Bind(command, menu => Handle(menu, bindingId));
             }
             catch (OperationCanceledException)
             {
             }
             catch (Exception exception)
             {
+                ClosePopup();
                 if (!CanShow())
                     return;
 
                 Debug.LogException(exception);
-                BackToMenu();
+                _menuExit.LoadMenuAsync().Forget();
             }
         }
 
         private void OnBattleFinished(BattleResult result)
         {
+            if (!IsActive || !ReferenceEquals(_battleRun.Result, result))
+                return;
+
             _pauseService.Pause();
             if (result.Outcome == BattleOutcome.Quit)
                 _settings.EndBattle(result.Outcome);
             else
-                ShowResult(result).Forget();
+                ShowResult(new ShowBattleResult(result)).Forget();
         }
 
-        private bool CanShow() => _lifetime.IsOngoing && _battleRun?.IsLeaving != true;
-
-        private void BackToMenu()
+        /// <summary>Завершает подписки и закрывает окно при выгрузке сцены.</summary>
+        public void Dispose()
         {
-            _menuExit.LoadMenuAsync().Forget();
+            _disposed = true;
+            _battleSubscription?.Dispose();
+            _battleSubscription = null;
+            ClosePopup();
+        }
+
+        private bool IsActive => !_disposed && _lifetime.IsOngoing;
+
+        private bool CanShow() => IsActive && _battleRun?.IsLeaving != true;
+
+        private void Handle(BackToMenu command, int bindingId)
+        {
+            if (IsActive && HasBinding(bindingId))
+                _menuExit.LoadMenuAsync().Forget();
+        }
+
+        private bool HasBinding(int bindingId) => _popup != null && _bindingId == bindingId;
+
+        private void ClosePopup()
+        {
+            var popup = _popup;
+            ReleaseBinding(_bindingId);
+            popup?.Close();
+        }
+
+        private void ReleaseBinding(int bindingId)
+        {
+            if (!HasBinding(bindingId))
+                return;
+
+            _popup = null;
+            _closeSubscription?.Dispose();
+            _closeSubscription = null;
+            _commands?.Dispose();
+            _commands = null;
         }
     }
 }

@@ -11,6 +11,7 @@ using Features.Battle.Data.Models;
 using Features.Battle.Services;
 using Features.Levels.Data.Models;
 using Features.Levels.Interfaces;
+using Logic.Interfaces.Presenters;
 using Logic.Interfaces.Services;
 using Logic.Interfaces.Services.Level;
 using Logic.Presenters;
@@ -33,14 +34,14 @@ public sealed class SurvivalWindowTests
         var menu = new TestMenu();
         var screens = new TestScreens { Load = (_, _) =>
             UniTask.FromException<IBaseScreen>(new InvalidOperationException("Settings load failed.")) };
-        var settings = new SettingsPopupPresenter(pause, screens, lifetime, new LevelMenuExit(menu, null), null);
+        using var settings = new SettingsPopupPresenter(pause, screens, lifetime, new LevelMenuExit(menu, null), null);
 
         LogAssert.Expect(LogType.Exception, new Regex("Settings load failed"));
-        settings.Show().GetAwaiter().GetResult();
+        settings.Open(new OpenSettings()).GetAwaiter().GetResult();
         Assert.That(menu.Requests, Is.EqualTo(1));
         menu.Completion.TrySetResult();
         screens.Load = (_, _) => UniTask.FromResult<IBaseScreen>(new TestScreen());
-        settings.Show().GetAwaiter().GetResult();
+        settings.Open(new OpenSettings()).GetAwaiter().GetResult();
 
         Assert.That(screens.Requests, Is.EqualTo(new[] { "SettingsPopup" }));
         Assert.That(menu.Requests, Is.EqualTo(1));
@@ -57,32 +58,41 @@ public sealed class SurvivalWindowTests
         var pause = new TestPause();
         var waiting = new UniTaskCompletionSource<IBaseScreen>();
         var screens = new TestScreens { Load = (_, token) => waiting.Task.AttachExternalCancellation(token) };
-        var settings = new SettingsPopupPresenter(pause, screens, lifetime, new LevelMenuExit(new TestMenu(), null), null);
-        var firstShow = settings.Show();
-        settings.Show().GetAwaiter().GetResult();
+        var menu = new TestMenu();
+        using var settings = new SettingsPopupPresenter(pause, screens, lifetime, new LevelMenuExit(menu, null), null);
+        var firstShow = settings.Open(new OpenSettings());
+        settings.Open(new OpenSettings()).GetAwaiter().GetResult();
         Assert.That(screens.Requests, Is.EqualTo(new[] { "SettingsPopup" }));
         Assert.That(pause.Pauses, Is.EqualTo(1));
-        var closedBySystem = new TestScreen();
-        waiting.TrySetResult(closedBySystem);
+        var popup = new TestScreen();
+        waiting.TrySetResult(popup);
         firstShow.GetAwaiter().GetResult();
-        settings.Show().GetAwaiter().GetResult();
-        closedBySystem.Close();
+        settings.Open(new OpenSettings()).GetAwaiter().GetResult();
+        var lateClose = popup.Closed;
+        var lateResume = popup.Resume;
+        var lateMenu = popup.Menu;
+        popup.Close();
+        Assert.That(popup.Closed, Is.Null);
+        Assert.That(popup.Resume, Is.Null);
+        Assert.That(popup.Menu, Is.Null);
 
-        var openedAgain = new TestScreen();
-        screens.Load = (_, _) => UniTask.FromResult<IBaseScreen>(openedAgain);
-        settings.Show().GetAwaiter().GetResult();
+        settings.Open(new OpenSettings()).GetAwaiter().GetResult();
+        lateClose();
+        lateResume(new ResumeBattle());
+        lateMenu(new BackToMenu());
         Assert.That(pause.Resumes, Is.Zero);
-        closedBySystem.Resume();
-        Assert.That(pause.Resumes, Is.Zero);
-        openedAgain.Resume();
-        Assert.That(openedAgain.Closes, Is.EqualTo(1));
+        Assert.That(menu.Requests, Is.Zero);
+        var resume = popup.Resume;
+        resume(new ResumeBattle());
+        resume(new ResumeBattle());
+        Assert.That(popup.Closes, Is.EqualTo(2));
         Assert.That(pause.Resumes, Is.EqualTo(1));
 
-        var secondCycle = new TestScreen();
-        screens.Load = (_, _) => UniTask.FromResult<IBaseScreen>(secondCycle);
-        settings.Show().GetAwaiter().GetResult();
+        settings.Open(new OpenSettings()).GetAwaiter().GetResult();
         Assert.That(pause.Pauses, Is.EqualTo(2));
-        secondCycle.Resume();
+        resume(new ResumeBattle());
+        Assert.That(pause.Resumes, Is.EqualTo(1));
+        popup.Resume(new ResumeBattle());
         Assert.That(pause.Resumes, Is.EqualTo(2));
     }
 
@@ -98,16 +108,16 @@ public sealed class SurvivalWindowTests
         var screens = new TestScreens { Load = (key, token) =>
             key == "SettingsPopup" ? waiting.Task.AttachExternalCancellation(token) : UniTask.FromResult<IBaseScreen>(resultWindow) };
         var menu = new LevelMenuExit(new TestMenu(), run);
-        var settings = new SettingsPopupPresenter(pause, screens, lifetime, menu, run);
-        var result = new GameEndedPopupPresenter(screens, pause, menu, settings, events, lifetime, run);
+        using var settings = new SettingsPopupPresenter(pause, screens, lifetime, menu, run);
+        using var result = new GameEndedPopupPresenter(screens, pause, menu, settings, events, lifetime, run);
         result.Initialize();
 
-        var opening = settings.Show();
+        var opening = settings.Open(new OpenSettings());
         run.ReportTimeExpired(1);
         run.AdvanceFrame(2);
         opening.GetAwaiter().GetResult();
         waiting.TrySetResult(new TestScreen());
-        settings.Show().GetAwaiter().GetResult();
+        settings.Open(new OpenSettings()).GetAwaiter().GetResult();
 
         Assert.That(screens.Requests, Is.EqualTo(new[] { "SettingsPopup", "GameEndedPopup" }));
         Assert.That(screens.InputBlocks, Is.Zero);
@@ -127,8 +137,8 @@ public sealed class SurvivalWindowTests
         var pause = new TestPause();
         var window = new TestScreen();
         var screens = new TestScreens { Load = (_, _) => UniTask.FromResult<IBaseScreen>(window) };
-        var settings = new SettingsPopupPresenter(pause, screens, lifetime, exit, run);
-        var result = new GameEndedPopupPresenter(screens, pause, exit, settings, events, lifetime, run);
+        using var settings = new SettingsPopupPresenter(pause, screens, lifetime, exit, run);
+        using var result = new GameEndedPopupPresenter(screens, pause, exit, settings, events, lifetime, run);
         result.Initialize();
         if (showResult)
         {
@@ -137,24 +147,80 @@ public sealed class SurvivalWindowTests
         }
         else
         {
-            settings.Show().GetAwaiter().GetResult();
+            settings.Open(new OpenSettings()).GetAwaiter().GetResult();
         }
 
-        window.Menu();
-        window.Menu();
+        window.Menu(new BackToMenu());
+        window.Menu(new BackToMenu());
         Assert.That(menu.Requests, Is.EqualTo(1));
         var committed = run.Result;
 
         LogAssert.Expect(LogType.Exception, new Regex("Menu load failed"));
         menu.Completion.TrySetException(new InvalidOperationException("Menu load failed."));
         Assert.That(window.Closes, Is.Zero);
-        window.Resume?.Invoke();
+        window.Resume?.Invoke(new ResumeBattle());
         Assert.That(pause.Resumes, Is.Zero);
-        window.Menu();
+        window.Menu(new BackToMenu());
         menu.Completion.TrySetResult();
         Assert.That(menu.Requests, Is.EqualTo(2));
         Assert.That(run.Result, Is.SameAs(committed));
         Assert.That(committed.Outcome, Is.EqualTo(showResult ? BattleOutcome.Victory : BattleOutcome.Quit));
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ResultReleasesItsCommandsOnCloseOrSceneDisposal(bool unload)
+    {
+        using var lifetime = new Lifetime();
+        using var events = new EventBus();
+        var pause = new TestPause();
+        var menu = new TestMenu();
+        var exit = new LevelMenuExit(menu, null);
+        var popup = new TestScreen();
+        var screens = new TestScreens { Load = (_, _) => UniTask.FromResult<IBaseScreen>(popup) };
+        using var settings = new SettingsPopupPresenter(pause, screens, lifetime, exit, null);
+        using var presenter = new GameEndedPopupPresenter(screens, pause, exit, settings, events, lifetime, null);
+
+        presenter.ShowPopup().GetAwaiter().GetResult();
+        Assert.That(popup.Result, Is.Null);
+        var lateMenu = popup.Menu;
+        if (unload)
+            presenter.Dispose();
+        else
+            popup.Close();
+        lateMenu(new BackToMenu());
+
+        Assert.That(menu.Requests, Is.Zero);
+        Assert.That(popup.Closes, Is.EqualTo(1));
+        Assert.That(popup.Closed, Is.Null);
+        Assert.That(popup.Menu, Is.Null);
+    }
+
+    [Test]
+    public void ResultThatFinishesLoadingAfterSceneDisposalIsClosedWithoutBinding()
+    {
+        using var lifetime = new Lifetime();
+        using var events = new EventBus();
+        using var run = new BattleRun(new RunSpecSource(), events);
+        var pause = new TestPause();
+        var exit = new LevelMenuExit(new TestMenu(), run);
+        var latePopup = new TestScreen();
+        var waiting = new UniTaskCompletionSource<IBaseScreen>();
+        var screens = new TestScreens { Load = (_, _) => waiting.Task };
+        using var settings = new SettingsPopupPresenter(pause, screens, lifetime, exit, run);
+        using var presenter = new GameEndedPopupPresenter(screens, pause, exit, settings, events, lifetime, run);
+        presenter.Initialize();
+
+        run.ReportTimeExpired(1);
+        run.AdvanceFrame(2);
+        Assert.That(screens.Requests, Is.EqualTo(new[] { "GameEndedPopup" }));
+        presenter.Dispose();
+        waiting.TrySetResult(latePopup);
+
+        Assert.That(latePopup.Closes, Is.EqualTo(1));
+        Assert.That(latePopup.Result, Is.Null);
+        Assert.That(latePopup.Closed, Is.Null);
+        Assert.That(latePopup.Menu, Is.Null);
     }
 
     private sealed class RunSpecSource : ILevelRunSpecSource
@@ -189,22 +255,28 @@ public sealed class SurvivalWindowTests
 
     private sealed class TestScreen : ISettingsPopup, IGameEndedPopup
     {
-        private event Action Closed;
+        public Action Closed { get; private set; }
         public BattleResult Result { get; private set; }
-        public Action Resume { get; private set; }
-        public Action Menu { get; private set; }
+        public Action<ResumeBattle> Resume { get; private set; }
+        public Action<BackToMenu> Menu { get; private set; }
         public int Closes { get; private set; }
 
-        public void Bind(Action resume, Action menu)
+        public IDisposable Bind(Action<ResumeBattle> resume, Action<BackToMenu> menu)
         {
             Resume = resume;
             Menu = menu;
+            return Disposable.Create(() =>
+            {
+                Resume = null;
+                Menu = null;
+            });
         }
 
-        public void Bind(BattleResult result, Action menu)
+        public IDisposable Bind(ShowBattleResult command, Action<BackToMenu> menu)
         {
-            Result = result;
+            Result = command.Result;
             Menu = menu;
+            return Disposable.Create(() => Menu = null);
         }
 
         public IDisposable SubscribeClose(Action handler)
