@@ -1,3 +1,4 @@
+using Logic.Interfaces.Presenters;
 using TMPro;
 using UI.Interfaces.View;
 using UnityEngine;
@@ -10,9 +11,9 @@ namespace UI.View
         private TMP_Text _timerText;
 
         /// <inheritdoc/>
-        public void Show(int secondsRemaining)
+        public void Show(BattleHudSnapshot snapshot)
         {
-            _timerText.text = $"{secondsRemaining}";
+            _timerText.text = $"{snapshot.RemainingSeconds}";
             if (!gameObject.activeSelf)
                 gameObject.SetActive(true);
         }
