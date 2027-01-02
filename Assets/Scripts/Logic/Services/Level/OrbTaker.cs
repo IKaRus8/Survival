@@ -5,6 +5,7 @@ using Cysharp.Threading.Tasks;
 using Data.Interfaces.Enums;
 using Features.Battle.Data.Models;
 using Features.Battle.Interfaces;
+using Features.Combat.Interfaces;
 using Logic.Interfaces.Providers.Level;
 using Logic.Interfaces.Services.Level;
 using Logic.Interfaces.Services.Player;
@@ -20,6 +21,7 @@ namespace Logic.Services.Level
     public class OrbTaker : IPauseHandler, IDisposable
     {
         private readonly IOrbsProvider _orbsProvider;
+        private readonly ICombat _combat;
         private readonly IDisposable _heroSubscription;
         private readonly CancellationTokenSource _lifetime;
         private readonly CancellationToken _lifetimeToken;
@@ -32,10 +34,11 @@ namespace Logic.Services.Level
         private bool _disposed;
 
         /// <summary>Связывает подбор сфер с героем, сценой и текущей попыткой.</summary>
-        public OrbTaker(IOrbsProvider orbsProvider, IHeroHolder heroHolder, ILifetime sceneLifetime,
+        public OrbTaker(IOrbsProvider orbsProvider, IHeroHolder heroHolder, ICombat combat, ILifetime sceneLifetime,
             [InjectOptional] IBattleRun battleRun)
         {
             _orbsProvider = orbsProvider;
+            _combat = combat;
             _lifetime = CancellationTokenSource.CreateLinkedTokenSource(sceneLifetime.CancellationToken);
             _lifetimeToken = _lifetime.Token;
             _battleRun = battleRun;
@@ -147,12 +150,12 @@ namespace Logic.Services.Level
             bool CanApply() => heroVersion == _heroVersion && IsAvailable(hero);
         }
 
-        private static void ApplyOrbEffect(OrbTypes orbType, IHero hero)
+        private void ApplyOrbEffect(OrbTypes orbType, IHero hero)
         {
             switch (orbType)
             {
                 case OrbTypes.Heal:
-                    hero.Heal(hero.Model.Health * 0.1f);
+                    _combat.TryHeal(hero, hero.Model.Health * 0.1f);
                     break;
                 case OrbTypes.None:
                 case OrbTypes.Experience:

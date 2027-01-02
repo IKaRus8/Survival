@@ -1,9 +1,9 @@
 using System;
-using System.Linq;
 using System.Threading;
 using Cysharp.Threading.Tasks;
-using Logic.Interfaces.Providers.Level;
+using Features.Enemies.Interfaces;
 using Logic.Interfaces.Providers.Level.Enemies;
+using Logic.Interfaces.Providers.Level;
 using Logic.Interfaces.Services.Level;
 using Logic.Interfaces.Services.Level.Enemy;
 using R3;
@@ -17,7 +17,7 @@ namespace Logic.Services
 
         private readonly IEnemySpawnSettingsProvider _spawnSettings;
         private readonly IEnemyFactory _factory;
-        private readonly IEnemyProvider _enemies;
+        private readonly IEnemyRegistry _enemies;
 
         private IDisposable _spawnSubscription;
         private CancellationTokenSource _spawnLifetime;
@@ -27,7 +27,7 @@ namespace Logic.Services
         protected EnemySpawnerBase(
             IEnemySpawnSettingsProvider spawnSettings,
             IEnemyFactory factory,
-            IEnemyProvider enemies)
+            IEnemyRegistry enemies)
         {
             _spawnSettings = spawnSettings;
             _factory = factory;
@@ -74,7 +74,7 @@ namespace Logic.Services
                 return;
             }
 
-            var enemy = _enemies.DeadEnemies.FirstOrDefault(e => e.Id == EnemyId);
+            var enemy = _enemies.FindReusable(EnemyId);
             if (enemy != null)
             {
                 var position = GetSpawnPosition();
@@ -82,6 +82,8 @@ namespace Logic.Services
                 {
                     enemy.MoveTo(position.Value);
                     enemy.ReInitialize();
+                    if (!_enemies.TryRegister(enemy))
+                        throw new InvalidOperationException($"Не удалось повторно зарегистрировать врага '{EnemyId}'.");
                 }
 
                 return;

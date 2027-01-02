@@ -1,7 +1,7 @@
 using Assets.Scripts.Logic.Interfaces.Services.DefendLevel;
 using Core.ResourceLoader.Interfaces;
+using Features.Combat.Interfaces;
 using Logic.Interfaces.Providers.Level.Enemies;
-using Logic.Interfaces.Services.Level.Attack;
 using Logic.Interfaces.Services.Player;
 using Logic.Interfaces.Unity;
 using Logic.Interfaces.Unity.Enemy;
@@ -23,9 +23,9 @@ namespace Logic.Services.Level.Defend
             IEnemyProvider enemyProvider,
             IDefendHeroesHolder heroHolder, 
             IDefendObject defendObject,
-            IDamageSystem damageSystem,
+            ICombat combat,
             ILifetime sceneLifetime)
-            : base(enemyProvider, heroHolder, damageSystem, sceneLifetime, null)
+            : base(enemyProvider, heroHolder, combat, sceneLifetime, null)
         {
             _defendObject = defendObject;
         }

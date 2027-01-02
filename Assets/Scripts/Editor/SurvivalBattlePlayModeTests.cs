@@ -11,12 +11,14 @@ using Cysharp.Threading.Tasks;
 using Data.Interfaces.Constants;
 using Features.Battle.Data.Models;
 using Features.Battle.Interfaces;
+using Features.Enemies.Interfaces;
 using Features.Levels.Data.Models;
 using Logic.Interfaces.Presenters;
 using Logic.Interfaces.Providers.Level.Enemies;
 using Logic.Interfaces.Providers.Level.Projectiles;
 using Logic.Interfaces.Services;
 using Logic.Interfaces.Services.Player;
+using Logic.Interfaces.Unity;
 using Logic.Interfaces.Unity.Player;
 using Logic.Interfaces.Unity.Enemy;
 using Logic.Services.Level;
@@ -344,6 +346,7 @@ public sealed class SurvivalBattlePlayModeTests
         Attempt attempt = null;
         yield return EnterAttempt(value => attempt = value);
         using var current = attempt;
+        yield return ObserveHeroMovement(attempt);
         yield return ObserveAutomaticHit(attempt, "Первый автоматический выстрел");
 
         yield return WaitUntil("Открыть Settings после попадания", () =>
@@ -353,7 +356,130 @@ public sealed class SurvivalBattlePlayModeTests
             ClickThroughRaycast(FindButton(FindActive<SettingsPopup>(), "ResumeButton"), 1));
         yield return WaitUntil("Settings закрылись", () => FindActive<SettingsPopup>() == null);
         yield return ObserveAutomaticHit(attempt, "Автоматический выстрел после Resume");
+        yield return ObserveTargetChangesAndIncomingDamage(attempt);
         AssertActive(attempt);
+
+        var enemies = attempt.Services.Resolve<IEnemyProvider>();
+        var previousRegistry = attempt.Services.Resolve<IEnemyRegistry>();
+        var previousProjectiles = attempt.Services.Resolve<IProjectilesProvider>();
+        yield return WaitUntil("Перед выходом есть живой зарегистрированный враг", () => enemies.AliveEnemyCount > 0);
+        var previousEnemy = enemies.AliveEnemies.First();
+        Assert.That(enemies.GetActivation(previousEnemy), Is.Positive);
+
+        yield return WaitUntil("Открыть Settings перед выходом", () =>
+            Click(FindActive<SettingsButton>()?.GetComponent<Button>()));
+        yield return WaitUntil("Вернуться в меню из Settings", () =>
+            Click(FindButton(FindActive<SettingsPopup>(), "BackToMenuButton")));
+        yield return WaitUntil("Меню открыто и прежняя сцена выгружена", () =>
+            SceneManager.GetActiveScene().name == Constants.Scenes.MenuScene && !attempt.Scene.isLoaded);
+        Assert.That(enemies.AliveEnemies, Is.Empty);
+        Assert.That(enemies.AliveEnemyCount, Is.Zero);
+        Assert.That(enemies.GetActivation(previousEnemy), Is.Zero);
+        Assert.That(previousProjectiles.ActiveProjectiles, Is.Empty);
+
+        Attempt next = null;
+        yield return EnterAttempt(value => next = value);
+        using var nextAttempt = next;
+        var nextEnemies = next.Services.Resolve<IEnemyProvider>();
+        Assert.That(next.Run.Spec.RunId, Is.Not.EqualTo(attempt.Run.Spec.RunId));
+        Assert.That(nextEnemies, Is.Not.SameAs(enemies));
+        Assert.That(nextEnemies.GetActivation(previousEnemy), Is.Zero);
+        yield return WaitUntil("Следующая попытка регистрирует своих врагов", () => nextEnemies.AliveEnemyCount > 0);
+        Assert.That(nextEnemies.AliveEnemies.All(enemy => nextEnemies.GetActivation(enemy) > 0), Is.True);
+        Assert.That(previousRegistry.TryRegister(nextEnemies.AliveEnemies.First()), Is.False);
+        AssertActive(next);
+    }
+
+    private static IEnumerator ObserveHeroMovement(Attempt attempt)
+    {
+        var hero = attempt.Holder.HeroRx.CurrentValue;
+        var joystick = FindActive<FloatingJoystick>();
+        var input = attempt.Services.Resolve<IInput>();
+        var start = new Vector2(Screen.width * 0.05f, Screen.height * 0.12f);
+        Canvas.ForceUpdateCanvases();
+        var pointer = PointerAt(start, 1);
+        pointer.pointerPressRaycast = Raycast(pointer);
+        Assert.That(pointer.pointerPressRaycast.gameObject, Is.SameAs(joystick.gameObject));
+        var origin = hero.Position;
+        ExecuteEvents.Execute(joystick.gameObject, pointer, ExecuteEvents.pointerDownHandler);
+        try
+        {
+            pointer.position += Vector2.right * 25f;
+            ExecuteEvents.Execute(joystick.gameObject, pointer, ExecuteEvents.dragHandler);
+            yield return WaitUntil("Герой сдвинулся вправо со штатным вводом", () => hero.Position.x > origin.x + 0.01f);
+        }
+        finally
+        {
+            ExecuteEvents.Execute(joystick.gameObject, pointer, ExecuteEvents.pointerUpHandler);
+        }
+
+        yield return WaitUntil("Отпускание джойстика сбросило ввод", () => input.Direction == Vector3.zero);
+        var stoppedAt = hero.Position;
+        yield return ObserveFor("Герой стоит после отпускания джойстика", () =>
+            Assert.That(Vector3.Distance(hero.Position, stoppedAt), Is.LessThan(0.001f)));
+    }
+
+    private static IEnumerator ObserveTargetChangesAndIncomingDamage(Attempt attempt)
+    {
+        var targets = attempt.Services.Resolve<IPlayerTargetObserver>();
+        var enemies = attempt.Services.Resolve<IEnemyProvider>();
+        var hero = attempt.Holder.HeroRx.CurrentValue;
+        IEnemy first = null;
+        IEnemy replacement = null;
+        yield return WaitUntil("Дождаться выбранного врага и второго зарегистрированного врага", () =>
+        {
+            var selected = targets.TargetRx.CurrentValue;
+            var alive = enemies.AliveEnemies;
+            if (enemies.GetActivation(selected) > 0)
+                first = selected;
+            else if (enemies.GetActivation(first) == 0)
+                first = alive.FirstOrDefault();
+
+            replacement = alive.FirstOrDefault(enemy => !ReferenceEquals(enemy, first));
+            if (first == null || replacement == null)
+                return false;
+
+            MoveOtherEnemiesOutOfRange(enemies, hero.Position, first);
+            first.MoveTo(hero.Position + Vector3.right * 6f);
+            return ReferenceEquals(selected, first);
+        });
+
+        first.TakeDamage(first.Health);
+        Assert.That(enemies.GetActivation(first), Is.Zero);
+        var initialHealth = hero.Health;
+        yield return WaitUntil("После гибели цели герой выбирает второго врага", () =>
+        {
+            MoveOtherEnemiesOutOfRange(enemies, hero.Position, replacement);
+            replacement.MoveTo(hero.Position + Vector3.forward);
+            return ReferenceEquals(targets.TargetRx.CurrentValue, replacement);
+        });
+        Assert.That(first.IsDead, Is.True);
+
+        yield return WaitUntil("Второй враг наносит герою урон", () =>
+        {
+            MoveOtherEnemiesOutOfRange(enemies, hero.Position, replacement);
+            if (!replacement.IsDead)
+                replacement.MoveTo(hero.Position + Vector3.forward);
+            return hero.Health < initialHealth;
+        }, 5);
+
+        if (enemies.GetActivation(replacement) > 0)
+            replacement.TakeDamage(replacement.Health);
+        yield return WaitUntil("После гибели цели без врагов в радиусе ссылка очищается", () =>
+        {
+            MoveOtherEnemiesOutOfRange(enemies, hero.Position, null);
+            return replacement.IsDead && targets.TargetRx.CurrentValue == null;
+        });
+        TestContext.Progress.WriteLine($"Survival: цель сменилась и очистилась, здоровье героя {initialHealth:F0} → {hero.Health:F0}.");
+    }
+
+    private static void MoveOtherEnemiesOutOfRange(IEnemyProvider enemies, Vector3 heroPosition, IEnemy nearby)
+    {
+        foreach (var enemy in enemies.AliveEnemies)
+        {
+            if (!ReferenceEquals(enemy, nearby))
+                enemy.MoveTo(heroPosition + Vector3.left * 25f);
+        }
     }
 
     private static IEnumerator ObserveAutomaticHit(Attempt attempt, string description)
@@ -361,11 +487,12 @@ public sealed class SurvivalBattlePlayModeTests
         var targets = attempt.Services.Resolve<IPlayerTargetObserver>();
         var enemies = attempt.Services.Resolve<IEnemyProvider>();
         var shots = attempt.Services.Resolve<IProjectilesProvider>();
-        var hero = attempt.Holder.HeroRx.Value;
+        var hero = attempt.Holder.HeroRx.CurrentValue;
         IEnemy enemy = null;
         yield return WaitUntil($"{description}: дождаться штатного врага", () =>
         {
-            enemy = targets.TargetRx.Value is { IsDead: false } target ? target : enemies.AliveEnemies.FirstOrDefault();
+            var target = targets.TargetRx.CurrentValue;
+            enemy = enemies.GetActivation(target) > 0 ? target : enemies.AliveEnemies.FirstOrDefault();
             return enemy != null;
         });
 
@@ -404,7 +531,7 @@ public sealed class SurvivalBattlePlayModeTests
             var context = scene.name == Constants.Scenes.SurvivalLevelScene ? FindActive<SceneContext>() : null;
             var services = context != null && context.HasResolved ? context.Container : null;
             var holder = services?.TryResolve<IHeroHolder>();
-            if (holder?.HeroRx.Value == null)
+            if (holder?.HeroRx.CurrentValue == null)
                 return false;
 
             capture(new Attempt(scene, services, holder, clock));
@@ -427,8 +554,8 @@ public sealed class SurvivalBattlePlayModeTests
 
     private static void AssertActive(Attempt attempt)
     {
-        Assert.That(attempt.Holder.HeroRx.Value, Is.Not.Null);
-        Assert.That(attempt.Holder.HeroRx.Value.IsDead, Is.False);
+        Assert.That(attempt.Holder.HeroRx.CurrentValue, Is.Not.Null);
+        Assert.That(attempt.Holder.HeroRx.CurrentValue.IsDead, Is.False);
         Assert.That(attempt.Run.Phase, Is.EqualTo(BattlePhase.Active));
         Assert.That(attempt.Run.Result, Is.Null);
         Assert.That(attempt.Events, Is.Empty);
@@ -564,7 +691,7 @@ public sealed class SurvivalBattlePlayModeTests
 
         if (trigger != Trigger.Timeout)
         {
-            IHero hero = attempt.Holder.HeroRx.Value;
+            IHero hero = attempt.Holder.HeroRx.CurrentValue;
             Assert.That(hero, Is.Not.Null);
             deathFrame = Time.frameCount;
             hero.TakeDamage(hero.Health + 1f);

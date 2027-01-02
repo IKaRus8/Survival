@@ -1,8 +1,9 @@
 using System;
 using System.Threading;
 using Cysharp.Threading.Tasks;
-using Logic.Interfaces.Providers.Level;
+using Features.Enemies.Interfaces;
 using Logic.Interfaces.Providers.Level.Enemies;
+using Logic.Interfaces.Providers.Level;
 using Logic.Interfaces.Services.Level;
 using Logic.Interfaces.Services.Level.Enemy;
 using Logic.Interfaces.Unity.Enemy;
@@ -18,7 +19,7 @@ namespace Logic.Services.Level.Enemy
         private readonly IBaseSceneObjectContainer _sceneObjects;
         private readonly IEnemyModelsProvider _enemyModels;
         private readonly IAttackModelsProvider _attackModels;
-        private readonly IEnemyProvider _enemies;
+        private readonly IEnemyRegistry _enemies;
 
         public EnemyFactory(
             IInstantiator instantiator,
@@ -26,7 +27,7 @@ namespace Logic.Services.Level.Enemy
             IBaseSceneObjectContainer sceneObjects,
             IEnemyModelsProvider enemyModels,
             IAttackModelsProvider attackModels,
-            IEnemyProvider enemies)
+            IEnemyRegistry enemies)
         {
             _instantiator = instantiator;
             _prefabs = prefabs;
@@ -63,7 +64,10 @@ namespace Logic.Services.Level.Enemy
                 enemy.Initialize(model, attackModel);
                 enemy.ReInitialize();
                 _prefabs.EnsureCanInstantiate(parent, cancellationToken);
-                _enemies.AddEnemy(enemy);
+                if (!_enemies.TryRegister(enemy))
+                {
+                    throw new InvalidOperationException($"Не удалось зарегистрировать созданного врага '{id}'.");
+                }
             }
             catch
             {

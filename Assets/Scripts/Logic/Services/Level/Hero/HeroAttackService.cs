@@ -6,6 +6,7 @@ using Cysharp.Threading.Tasks;
 using Data.Models.Attack;
 using Features.Battle.Data.Models;
 using Features.Battle.Interfaces;
+using Logic.Interfaces.Providers.Level.Enemies;
 using Logic.Interfaces.Services.Level;
 using Logic.Interfaces.Services.Level.Projectiles;
 using Logic.Interfaces.Services.Player;
@@ -20,9 +21,10 @@ namespace Logic.Services.Level.Hero
     /// <summary>Выполняет автоматическую атаку текущего героя в игровой сцене.</summary>
     public sealed class HeroAttackService : IPauseHandler, IDisposable
     {
-        private readonly ReactiveProperty<IHero> _heroRx;
-        private readonly ReactiveProperty<IEnemy> _targetRx;
+        private readonly ReadOnlyReactiveProperty<IHero> _heroRx;
+        private readonly ReadOnlyReactiveProperty<IEnemy> _targetRx;
         private readonly IProjectileFabric _projectileFabric;
+        private readonly IEnemyProvider _enemies;
         private readonly IBattleRun _battleRun;
         private readonly CancellationToken _sceneToken;
         private readonly IDisposable _heroSubscription;
@@ -39,11 +41,13 @@ namespace Logic.Services.Level.Hero
             IProjectileFabric projectileFabric,
             ILifetime sceneLifetime,
             IEventBus eventBus,
-            [InjectOptional] IBattleRun battleRun)
+            [InjectOptional] IBattleRun battleRun,
+            IEnemyProvider enemies)
         {
             _heroRx = heroHolder.HeroRx;
             _targetRx = targetProvider.TargetRx;
             _projectileFabric = projectileFabric;
+            _enemies = enemies;
             _battleRun = battleRun;
             _sceneToken = sceneLifetime.CancellationToken;
             _heroSubscription = _heroRx.Subscribe(_ => CancelPendingAttack());
@@ -84,11 +88,12 @@ namespace Logic.Services.Level.Hero
                         break;
                     }
 
-                    var hero = _heroRx.Value;
-                    var target = _targetRx.Value;
-                    if (CanAttack(hero, target) && hero.HeroAttackModel is RangeAttackModel attackModel)
+                    var hero = _heroRx.CurrentValue;
+                    var target = _targetRx.CurrentValue;
+                    var activation = _enemies.GetActivation(target);
+                    if (CanAttack(hero, target, activation) && hero.HeroAttackModel is RangeAttackModel attackModel)
                     {
-                        await AttackAsync(hero, target, attackModel);
+                        await AttackAsync(hero, target, activation, attackModel);
                     }
                 }
             }
@@ -97,7 +102,7 @@ namespace Logic.Services.Level.Hero
             }
         }
 
-        private async UniTask AttackAsync(IHero hero, IEnemy target, RangeAttackModel attackModel)
+        private async UniTask AttackAsync(IHero hero, IEnemy target, long activation, RangeAttackModel attackModel)
         {
             using var request = CancellationTokenSource.CreateLinkedTokenSource(_sceneToken);
             _pendingAttack = request;
@@ -105,13 +110,13 @@ namespace Logic.Services.Level.Hero
             try
             {
                 await hero.AttackPrepare();
-                if (token.IsCancellationRequested || !CanAttack(hero, target))
+                if (token.IsCancellationRequested || !CanAttack(hero, target, activation))
                 {
                     return;
                 }
 
                 var fired = await _projectileFabric.SpawnAsync(attackModel, GetShot, token);
-                if (fired && !token.IsCancellationRequested && CanAttack(hero, target))
+                if (fired && !token.IsCancellationRequested && CanAttack(hero, target, activation))
                 {
                     await hero.Attack();
                 }
@@ -130,20 +135,20 @@ namespace Logic.Services.Level.Hero
 
             (Vector3, Vector3)? GetShot()
             {
-                return !token.IsCancellationRequested && CanAttack(hero, target)
+                return !token.IsCancellationRequested && CanAttack(hero, target, activation)
                     ? (hero.WeaponShootPoint.position, target.Position)
                     : null;
             }
         }
 
-        private bool CanAttack(IHero hero, IEnemy target)
+        private bool CanAttack(IHero hero, IEnemy target, long activation)
         {
             return !_disposed && !_paused && IsBattleActive
-                && hero != null && ReferenceEquals(_heroRx.Value, hero)
+                && hero != null && ReferenceEquals(_heroRx.CurrentValue, hero)
+                && (hero is not UnityEngine.Object heroObject || heroObject != null)
                 && !hero.IsDead && hero.WeaponShootPoint != null
-                && target != null && ReferenceEquals(_targetRx.Value, target)
-                && (target is not UnityEngine.Object targetObject || targetObject != null)
-                && !target.IsDead && target.Health > 0f;
+                && target != null && ReferenceEquals(_targetRx.CurrentValue, target)
+                && activation > 0 && _enemies.GetActivation(target) == activation;
         }
 
         private void CancelPendingAttack() => _pendingAttack?.Cancel();

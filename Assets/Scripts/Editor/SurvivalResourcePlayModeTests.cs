@@ -18,7 +18,6 @@ using Logic.Interfaces.Providers.Level;
 using Logic.Interfaces.Providers.Level.Enemies;
 using Logic.Interfaces.Services;
 using Logic.Interfaces.Services.Level;
-using Logic.Interfaces.Services.Level.Attack;
 using Logic.Interfaces.Services.Player;
 using Logic.Interfaces.Unity;
 using Logic.Interfaces.Unity.Enemy;
@@ -185,7 +184,7 @@ public sealed class SurvivalResourcePlayModeTests
             yield return WaitFor("проверка состояния уровня после отказа", () =>
             {
                 Assert.That(resources.HeroRequests, Is.EqualTo(1));
-                Assert.That(firstHolder.HeroRx.Value, Is.Null);
+                Assert.That(firstHolder.HeroRx.CurrentValue, Is.Null);
                 Assert.That(HeroesIn(firstScene), Is.Empty, "После отказа остался экземпляр героя.");
                 return Time.realtimeSinceStartupAsDouble >= observationEnd;
             });
@@ -202,7 +201,7 @@ public sealed class SurvivalResourcePlayModeTests
             yield return EnterLevel();
             var secondScene = SceneManager.GetActiveScene();
             var services = Find<SceneContext>().Container;
-            var hero = services.Resolve<IHeroHolder>().HeroRx.Value;
+            var hero = services.Resolve<IHeroHolder>().HeroRx.CurrentValue;
             Assert.That(resources.HeroRequests, Is.EqualTo(2));
             Assert.That(HeroesIn(secondScene), Is.EqualTo(new[] { hero }));
             Assert.That(hero.Id, Is.EqualTo(Constants.Hero.Id.SimpleHero));
@@ -311,9 +310,9 @@ public sealed class SurvivalResourcePlayModeTests
     {
         using var events = new EventBus();
         using var lifetime = new Lifetime();
-        var enemies = new EnemyProvider();
+        using var enemies = new EnemyProvider();
         var enemy = new TestEnemy(new Vector3(7, 0, 11));
-        enemies.AddEnemy(enemy);
+        enemies.TryRegister(enemy);
         using var observer = new EnemyDeathObserver(enemies, events);
         var drops = new TestOrbSpawner();
         _ = new OrbSystem(new CertainDrop(), events, drops, lifetime);
@@ -338,10 +337,10 @@ public sealed class SurvivalResourcePlayModeTests
 
     private static IEnumerator CheckInputAndHealing(DiContainer services)
     {
-        var hero = services.Resolve<IHeroHolder>().HeroRx.Value;
+        var hero = services.Resolve<IHeroHolder>().HeroRx.CurrentValue;
         yield return CheckInput(services, hero);
         var health = hero.Model.Health;
-        services.Resolve<IDamageSystem>().ToTarget(hero).Do(health * 0.2f);
+        hero.TakeDamage(health * 0.2f);
         var wounded = hero.Health;
         Assert.That(wounded, Is.LessThan(health));
         yield return services.Resolve<IOrbSpawner>().SpawnOrb(Constants.Orbs.HealOrb, hero.Position).ToCoroutine();
@@ -388,7 +387,7 @@ public sealed class SurvivalResourcePlayModeTests
                 return false;
 
             var services = Find<SceneContext>()?.Container;
-            return services?.TryResolve<IHeroHolder>()?.HeroRx.Value != null &&
+            return services?.TryResolve<IHeroHolder>()?.HeroRx.CurrentValue != null &&
                    services.Resolve<IGridSystem>().Grid.Count > 0;
         });
     }

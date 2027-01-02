@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using Core.Events;
 using Core.ResourceLoader;
 using Cysharp.Threading.Tasks;
+using Data.Interfaces.Models;
+using Data.Interfaces.Models.Attack;
 using Data.Models;
 using Data.Models.Attack;
 using Features.Battle.Data.Models;
@@ -11,7 +13,9 @@ using Features.Levels.Data.Models;
 using Features.Levels.Interfaces;
 using Logic.Interfaces.Services;
 using Logic.Interfaces.Services.Player;
+using Logic.Interfaces.Unity.Enemy;
 using Logic.Interfaces.Unity.Player;
+using Logic.Providers.Level.Enemies;
 using Logic.Services.Level;
 using Logic.Services.Level.Survival.Hero;
 using Logic.Unity.Player;
@@ -288,10 +292,10 @@ public class BattleRunTests
             IHero firstHero = CreateHero(firstHeroObject);
             IHero secondHero = CreateHero(secondHeroObject);
 
-            holder.HeroRx.Value = firstHero;
+            holder.SetHero(firstHero);
             using (var observer = new SurvivalLevelHeroDeathObserver(holder, run))
             {
-                holder.HeroRx.Value = secondHero;
+                holder.SetHero(secondHero);
                 firstHero.TakeDamage(10);
                 Assert.That(run.Result, Is.Null);
             }
@@ -304,6 +308,48 @@ public class BattleRunTests
             UnityEngine.Object.DestroyImmediate(firstHeroObject);
             UnityEngine.Object.DestroyImmediate(secondHeroObject);
         }
+    }
+
+    [Test]
+    public void EnemyRegistryConfirmsDeathOnceAndRegistersANewLife()
+    {
+        using var registry = new EnemyProvider();
+        var enemy = new TestEnemy();
+        var deathPosition = new Vector3(7f, 0f, 11f);
+        enemy.MoveTo(deathPosition);
+
+        Assert.That(registry.GetActivation(new TestEnemy()), Is.Zero);
+        Assert.That(registry.TryRegister(enemy), Is.True);
+        var first = registry.GetActivation(enemy);
+        Assert.That(first, Is.Positive);
+        Assert.That(registry.TryRegister(enemy), Is.False);
+        Assert.That(registry.GetActivation(enemy), Is.EqualTo(first));
+        Assert.That(registry.AliveEnemyCount, Is.EqualTo(1));
+
+        enemy.TakeDamage(enemy.Health);
+        Assert.That(registry.GetActivation(enemy), Is.Zero);
+        Assert.That(registry.AliveEnemies, Is.Empty);
+        Assert.That(registry.GetPendingDeaths(), Is.EqualTo(new[] { enemy }));
+        Assert.That(registry.TryConfirmDeath(enemy, out var position), Is.True);
+        Assert.That(enemy.IsDead, Is.True);
+        Assert.That(position, Is.EqualTo(deathPosition));
+        Assert.That(registry.TryConfirmDeath(enemy, out _), Is.False);
+        Assert.That(enemy.Deaths, Is.EqualTo(1));
+        Assert.That(registry.GetPendingDeaths(), Is.Empty);
+        Assert.That(registry.FindReusable(enemy.Id), Is.Null);
+
+        enemy.FinishDeathAnimation();
+        Assert.That(registry.FindReusable(enemy.Id), Is.SameAs(enemy));
+        enemy.ReInitialize();
+        Assert.That(registry.GetActivation(enemy), Is.Zero);
+        Assert.That(registry.TryRegister(enemy), Is.True);
+        Assert.That(registry.GetActivation(enemy), Is.GreaterThan(first));
+        Assert.That(registry.AliveEnemies, Is.EqualTo(new[] { enemy }));
+
+        registry.Dispose();
+        Assert.That(registry.GetActivation(enemy), Is.Zero);
+        Assert.That(registry.AliveEnemyCount, Is.Zero);
+        Assert.That(registry.TryRegister(enemy), Is.False);
     }
 
     private static BattleRun CreateRun(EventBus events)
@@ -344,8 +390,49 @@ public class BattleRunTests
 
     private sealed class TestHeroHolder : IHeroHolder, IDisposable
     {
-        public ReactiveProperty<IHero> HeroRx { get; } = new();
-        public void HeroDie() => HeroRx.Value = null;
-        public void Dispose() => HeroRx.Dispose();
+        private readonly ReactiveProperty<IHero> _hero = new();
+        public ReadOnlyReactiveProperty<IHero> HeroRx => _hero;
+        public void SetHero(IHero hero) => _hero.Value = hero;
+        public void HeroDie() => SetHero(null);
+        public void Dispose() => _hero.Dispose();
+    }
+
+    private sealed class TestEnemy : IEnemy
+    {
+        public string Id => "test_enemy";
+        public bool IsAttack => false;
+        public IEnemyModel Model => null;
+        public IAttackModel EnemyAttackModel => null;
+        public bool Active { get; private set; } = true;
+        public float Health { get; private set; } = 10f;
+        public bool IsDead { get; private set; }
+        public Vector3 Position { get; private set; }
+        public int Deaths { get; private set; }
+
+        public void TakeDamage(float damage) => Health -= damage;
+        public void Heal(float healAmount) => throw new NotSupportedException();
+        public void Initialize(IEnemyModel model, IAttackModel attackModel) => throw new NotSupportedException();
+        public void Move(Vector3 offset) => throw new NotSupportedException();
+        public void MoveTo(Vector3 position) => Position = position;
+        public void Rotate(Vector3 direction) => throw new NotSupportedException();
+        public UniTask AttackPrepare() => throw new NotSupportedException();
+        public UniTask Attack() => throw new NotSupportedException();
+
+        public void ReInitialize()
+        {
+            Health = 10f;
+            IsDead = false;
+            Active = true;
+        }
+
+        public UniTask Die()
+        {
+            Deaths++;
+            IsDead = true;
+            Position = Vector3.zero;
+            return UniTask.CompletedTask;
+        }
+
+        public void FinishDeathAnimation() => Active = false;
     }
 }

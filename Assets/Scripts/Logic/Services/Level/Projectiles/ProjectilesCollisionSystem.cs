@@ -1,30 +1,32 @@
 using System;
+using Features.Combat.Interfaces;
 using Logic.Interfaces.Providers.Level;
 using Logic.Interfaces.Providers.Level.Projectiles;
 using Logic.Interfaces.Services.Level;
-using Logic.Interfaces.Services.Level.Projectiles;
 using Logic.RuntimeData.Rectangles;
 using R3;
 using Utilities.Extensions;
 
 namespace Logic.Services.Level.Projectiles
 {
+    /// <summary>Проверяет время жизни и боевые контакты выданных снарядов каждый кадр.</summary>
     public class ProjectilesCollisionSystem : IDisposable
     {
         private readonly IRectanglesProvider _rectanglesProvider;
-        private readonly IProjectileDamageSystem _damageSystem;
+        private readonly ICombat _combat;
         private readonly IVfxService _vfxService;
         private readonly IProjectilesProvider _projectilesProvider;
         private readonly IDisposable _updateDisposable;
 
+        /// <summary>Подписывает проверку снарядов на обновление сцены.</summary>
         public ProjectilesCollisionSystem(
             IRectanglesProvider rectanglesProvider,
-            IProjectileDamageSystem damageSystem,
+            ICombat combat,
             IVfxService vfxService,
             IProjectilesProvider projectilesProvider)
         {
             _rectanglesProvider = rectanglesProvider;
-            _damageSystem = damageSystem;
+            _combat = combat;
             _vfxService = vfxService;
             _projectilesProvider = projectilesProvider;
             
@@ -35,6 +37,12 @@ namespace Logic.Services.Level.Projectiles
         {
             foreach (var projectile in _projectilesProvider.ActiveProjectiles)
             {
+                if (projectile.IsExpired)
+                {
+                    _projectilesProvider.TryFinish(projectile, null);
+                    continue;
+                }
+
                 var projectilesRectangle = new ProjectileRectangle(projectile);
                 
                 var nearestEnemies = _rectanglesProvider.GetNearestEnemyRectangles(projectilesRectangle);
@@ -50,14 +58,17 @@ namespace Logic.Services.Level.Projectiles
                     {
                         var vfxId = hit.DestroyVfxId;
                         var position = hit.Position;
-                        _damageSystem.DoDamage(hit, enemyRectangle.EnemyLink);
-                        _vfxService.ShowVfx(vfxId, position);
+                        if (_combat.TryHit(hit, enemyRectangle.EnemyLink))
+                        {
+                            _vfxService.ShowVfx(vfxId, position);
+                        }
                     });
                     break;
                 }
             }
         }
 
+        /// <summary>Завершает покадровую проверку при выгрузке сцены.</summary>
         public void Dispose()
         {
             _updateDisposable?.Dispose();
