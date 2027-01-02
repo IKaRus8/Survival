@@ -1,0 +1,17 @@
+{
+    "name": "Survival",
+    "references": [
+        "Core",
+        "Core.Domain",
+        "DOTween.Modules",
+        "R3.Unity",
+        "UniTask",
+        "UniTask.Addressables",
+        "Unity.Addressables",
+        "Unity.InputSystem",
+        "Unity.ResourceManager",
+        "Unity.TextMeshPro",
+        "UnityEngine.UI",
+        "Zenject"
+    ]
+}
