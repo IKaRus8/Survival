@@ -4,11 +4,12 @@ using Core.Events.Interfaces;
 using Core.ResourceLoader.Interfaces;
 using Cysharp.Threading.Tasks;
 using Data.Models;
+using Features.Orbs.Services;
 using Logic.Interfaces.Providers.Level;
 using Logic.Interfaces.Services;
 using Logic.Services.Level.Enemy;
 using UnityEngine;
-using Utilities.Extensions;
+using Zenject;
 
 namespace Logic.Services.Level
 {
@@ -16,32 +17,40 @@ namespace Logic.Services.Level
     {
         private const int MaxAttempts = 10;
         
-        private readonly OrbSpawnConfig _config;
+        private readonly OrbSpawnParameters[] _parameters;
         private readonly Queue<string> _spawnAttempts;
         private readonly System.Random _random;
         private readonly IOrbSpawner _orbSpawner;
+        private readonly OrbLifetime _orbLifetime;
 
         public OrbSystem(
             IOrbSpawnConfigProvider configProvider,
             IEventBus events,
             IOrbSpawner orbSpawner,
-            ILifetime lifetime)
+            ILifetime lifetime,
+            [InjectOptional] OrbLifetime orbLifetime = null)
         {
             _orbSpawner = orbSpawner;
-            _config = configProvider.Config;
+            _orbLifetime = orbLifetime;
+            _parameters = configProvider.Config.OrbSpawnParameters.OrderByDescending(parameter => parameter.Chance).ToArray();
             _spawnAttempts = new Queue<string>();
             _random = new System.Random();
 
-            events.Subscribe<EnemyDied>(OnEnemyDead, lifetime);
+            var subscriptionLifetime = orbLifetime?.SubscriptionLifetime ?? lifetime;
+            if (subscriptionLifetime.IsOngoing)
+                events.Subscribe<EnemyDied>(OnEnemyDead, subscriptionLifetime);
         }
 
         private void OnEnemyDead(EnemyDied enemy)
         {
+            if (_orbLifetime?.IsActive == false)
+                return;
+
             var orbId = ChooseOrb();
             
             RegisterSpawn(orbId);
             
-            if (!orbId.IsNullOrEmpty())
+            if (!string.IsNullOrEmpty(orbId))
             {
                 Spawn(orbId, enemy.Position);
             }
@@ -49,28 +58,24 @@ namespace Logic.Services.Level
 
         private string ChooseOrb()
         {
-            // Подсчитываем текущее количество успешных спавнов
-            var spawnCounts = _config.OrbSpawnParameters
-                .ToDictionary(p => p.Id, p => _spawnAttempts.Count(id => id == p.Id));
+            int remainingAttempts = MaxAttempts - _spawnAttempts.Count;
+            if (remainingAttempts == 0)
+                remainingAttempts = MaxAttempts;
 
-            foreach (var param in _config.OrbSpawnParameters.OrderByDescending(p => p.Chance))
+            foreach (var parameter in _parameters)
             {
-                int allowedCount = Mathf.RoundToInt(param.Chance * MaxAttempts);
-                int currentCount = spawnCounts[param.Id];
+                int allowedCount = Mathf.RoundToInt(parameter.Chance * MaxAttempts);
+                int currentCount = _spawnAttempts.Count(id => id == parameter.Id);
                 int remainingAllowed = allowedCount - currentCount;
-
-                int remainingAttempts = MaxAttempts - _spawnAttempts.Count;
-                if (remainingAttempts <= 0) remainingAttempts = MaxAttempts;
 
                 float adjustedChance = (float)remainingAllowed / remainingAttempts;
                 if (_random.NextDouble() < adjustedChance)
                 {
-                    return param.Id;
+                    return parameter.Id;
                 }
             }
 
             return string.Empty;
-
         }
 
         private void RegisterSpawn(string id)
@@ -85,7 +90,7 @@ namespace Logic.Services.Level
 
         private void Spawn(string id, Vector3 position)
         {
-            Debug.Log($"[OrbSystem] Spawned orb: {id}");
+            Debug.Log($"[OrbSystem] Selected orb: {id}");
             
             _orbSpawner.SpawnOrb(id, position).Forget();
         }

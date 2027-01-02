@@ -10,10 +10,14 @@ using Core.Events.Interfaces;
 using Core.ResourceLoader;
 using Core.ResourceLoader.Interfaces;
 using Cysharp.Threading.Tasks;
+using Data.Interfaces;
 using Data.Interfaces.Constants;
 using Data.Interfaces.Models;
 using Data.Interfaces.Models.Attack;
 using Data.Models;
+using Data.Models.Enemy;
+using Features.Battle.Interfaces;
+using Features.Enemies.Interfaces;
 using Logic.Interfaces.Providers.Level;
 using Logic.Interfaces.Providers.Level.Enemies;
 using Logic.Interfaces.Services;
@@ -23,8 +27,10 @@ using Logic.Interfaces.Unity;
 using Logic.Interfaces.Unity.Enemy;
 using Logic.Interfaces.Unity.Player;
 using Logic.Providers.Level.Enemies;
+using Logic.Services;
 using Logic.Services.Level;
 using Logic.Services.Level.Enemy;
+using Logic.Unity.Orbs;
 using Logic.Unity.Player;
 using NUnit.Framework;
 using TMPro;
@@ -125,10 +131,12 @@ public sealed class SurvivalResourcePlayModeTests
                 Assert.That(second.Status, Is.EqualTo(UniTaskStatus.Pending));
                 Assert.That(orbs.Orbs, Is.Empty);
 
-                yield return sceneLoader.LoadMenuSceneAsync().ToCoroutine();
-                yield return WaitFor("оба незавершённых спавна отменены", () => first.Status.IsCompleted() && second.Status.IsCompleted());
+                var exit = services.Resolve<LevelMenuExit>().LoadMenuAsync();
+                Assert.That(first.Status.IsCompleted() && second.Status.IsCompleted(), Is.True,
+                    "Ожидания должны завершиться при выходе, ещё до выгрузки уровня.");
                 Assert.That(first.GetAwaiter().GetResult(), Is.InstanceOf<OperationCanceledException>());
                 Assert.That(second.GetAwaiter().GetResult(), Is.InstanceOf<OperationCanceledException>());
+                yield return exit.ToCoroutine();
                 provider.Succeed();
                 yield return WaitFor("дескриптор завершённой поздней загрузки освобождён", () => !delayed.IsValid());
                 Assert.That(orbs.Orbs, Is.Empty);
@@ -306,6 +314,73 @@ public sealed class SurvivalResourcePlayModeTests
     }
 
     [UnityTest]
+    public IEnumerator StartScene_OrbFromOneDeathHealsOnceAndFlightEndsWithAttempt()
+    {
+        yield return WaitFor("первое меню", AtMenu);
+        var project = ProjectContext.Instance.Container;
+        var original = project.Resolve<IGameSettings>();
+        project.Rebind<IGameSettings>().FromInstance(new DropSettings(original)).AsSingle();
+        try
+        {
+            yield return EnterLevel();
+            var services = Find<SceneContext>().Container;
+            var hero = services.Resolve<IHeroHolder>().HeroRx.CurrentValue;
+            var orbs = services.Resolve<IOrbsProvider>();
+            var enemies = services.Resolve<IEnemyRegistry>();
+            services.ResolveAll<IPauseHandler>().OfType<EnemySpawnerBase>().Single().Pause();
+            var max = hero.Model.Health;
+            hero.TakeDamage(max * 0.3f);
+            var deathPosition = hero.Position + Vector3.right * 0.5f;
+            var enemy = new TestEnemy(deathPosition);
+            Assert.That(enemies.TryRegister(enemy), Is.True);
+            enemy.TakeDamage(enemy.Health);
+            yield return WaitFor("сфера на месте смерти", () => orbs.Orbs.Count > 0);
+            var drop = orbs.Orbs.Single();
+            Assert.That(drop, Is.TypeOf<HealOrb>());
+            Assert.That(drop.Position, Is.EqualTo(deathPosition));
+            yield return WaitFor("однократное лечение", () => orbs.Orbs.Count == 0);
+            Assert.That(hero.Health, Is.EqualTo(0.8f * max).Within(0.01f));
+
+            hero.Heal(max * 0.15f);
+            var spawner = services.Resolve<IOrbSpawner>();
+            yield return spawner.SpawnOrb(Constants.Orbs.HealOrb, hero.Position).ToCoroutine();
+            yield return WaitFor("лечение до максимума", () => orbs.Orbs.Count == 0);
+            Assert.That(hero.Health, Is.EqualTo(max));
+            hero.TakeDamage(max * 0.2f);
+            yield return spawner.SpawnOrb(Constants.Orbs.HealOrb, hero.Position).ToCoroutine();
+            var flying = (HealOrb)orbs.Orbs.Single();
+            yield return WaitFor("начало полёта", () => flying.IsTaken);
+            services.Resolve<IBattleRun>().RequestExit();
+            Assert.That(orbs.Orbs, Is.Empty);
+            yield return WaitFor("сфера уничтожена до выгрузки", () => flying == null);
+            Assert.That(AtSurvival(), Is.True);
+            Assert.That(hero.Health, Is.EqualTo(0.8f * max).Within(0.01f));
+            yield return services.Resolve<LevelMenuExit>().LoadMenuAsync().ToCoroutine();
+            yield return WaitFor("возврат в меню", AtMenu);
+            yield return EnterLevel();
+            var next = Find<SceneContext>().Container;
+            next.ResolveAll<IPauseHandler>().OfType<EnemySpawnerBase>().Single().Pause();
+            var freshHero = next.Resolve<IHeroHolder>().HeroRx.CurrentValue;
+            freshHero.TakeDamage(max * 0.3f);
+            yield return new WaitForSeconds(0.5f);
+            Assert.That(freshHero.Health, Is.EqualTo(0.7f * max).Within(0.01f));
+            Assert.That(next.Resolve<IOrbsProvider>().Orbs, Is.Empty);
+            yield return BackToMenuFromSettings();
+        }
+        finally
+        {
+            project.Rebind<IGameSettings>().FromInstance(original).AsSingle();
+        }
+    }
+
+    private sealed class DropSettings : IGameSettings
+    {
+        public IReadOnlyCollection<EnemySpawnSettings> SpawnSettings { get; }
+        public OrbSpawnConfig OrbSpawnConfig { get; } = new(new OrbSpawnParameters(Constants.Orbs.HealOrb, 1f));
+        public DropSettings(IGameSettings source) => SpawnSettings = source.SpawnSettings;
+    }
+
+    [UnityTest]
     public IEnumerator ConfirmedEnemyDeathPublishesItsPositionAndChecksDropOnlyOnce()
     {
         using var events = new EventBus();
@@ -315,7 +390,9 @@ public sealed class SurvivalResourcePlayModeTests
         enemies.TryRegister(enemy);
         using var observer = new EnemyDeathObserver(enemies, events);
         var drops = new TestOrbSpawner();
-        _ = new OrbSystem(new CertainDrop(), events, drops, lifetime);
+        _ = new OrbSystem(new ControlledDrop(1f), events, drops, lifetime);
+        var misses = new TestOrbSpawner();
+        _ = new OrbSystem(new ControlledDrop(0f), events, misses, lifetime);
         var facts = new List<EnemyDied>();
         events.Subscribe<EnemyDied>(facts.Add, lifetime);
 
@@ -328,6 +405,7 @@ public sealed class SurvivalResourcePlayModeTests
         Assert.That(enemy.Position, Is.Not.EqualTo(position), "Двойник меняет позицию после смерти.");
         Assert.That(facts.Single().Position, Is.EqualTo(position));
         Assert.That(drops.Positions, Is.EqualTo(new[] { position }));
+        Assert.That(misses.Positions, Is.Empty);
 
         lifetime.Dispose();
         events.Publish(new EnemyDied(Vector3.zero));
@@ -540,9 +618,12 @@ public sealed class SurvivalResourcePlayModeTests
         }
     }
 
-    private sealed class CertainDrop : IOrbSpawnConfigProvider
+    private sealed class ControlledDrop : IOrbSpawnConfigProvider
     {
-        public OrbSpawnConfig Config { get; } = new(new OrbSpawnParameters(Constants.Orbs.HealOrb, 1f));
+        public OrbSpawnConfig Config { get; }
+
+        public ControlledDrop(float chance) =>
+            Config = new OrbSpawnConfig(new OrbSpawnParameters(Constants.Orbs.HealOrb, chance));
     }
 
     private sealed class TestOrbSpawner : IOrbSpawner
