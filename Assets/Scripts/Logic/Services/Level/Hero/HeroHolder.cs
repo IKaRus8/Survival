@@ -13,12 +13,13 @@ namespace Logic.Services.Level.Hero
     {
         private readonly IHeroSpawner _heroSpawner;
         private readonly CancellationTokenSource _lifetime = new();
+        private readonly ReactiveProperty<IHero> _hero = new();
         private bool _started;
         private bool _disposed;
 
         protected abstract string HeroId { get; }
 
-        public ReactiveProperty<IHero> HeroRx { get; } = new();
+        public ReadOnlyReactiveProperty<IHero> HeroRx => _hero;
 
         protected HeroHolder(IHeroSpawner heroSpawner)
         {
@@ -38,7 +39,7 @@ namespace Logic.Services.Level.Hero
 
         public void HeroDie()
         {
-            var hero = HeroRx.Value;
+            var hero = _hero.Value;
             if (hero?.Transform != null)
             {
                 UnityEngine.Object.Destroy(hero.Transform.gameObject, 2f);
@@ -52,7 +53,7 @@ namespace Logic.Services.Level.Hero
         {
             if (!_disposed)
             {
-                HeroRx.Value = hero;
+                _hero.Value = hero;
             }
         }
 
@@ -66,7 +67,8 @@ namespace Logic.Services.Level.Hero
             _disposed = true;
             _lifetime.Cancel();
             _lifetime.Dispose();
-            HeroRx.Dispose();
+            _hero.Value = null;
+            _hero.Dispose();
         }
 
         private async UniTask CreateHeroAsync(CancellationToken cancellationToken)

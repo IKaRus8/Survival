@@ -1,6 +1,7 @@
 using Data.Interfaces.Constants;
-using Logic.Interfaces.Providers.Level;
+using Features.Enemies.Interfaces;
 using Logic.Interfaces.Providers.Level.Enemies;
+using Logic.Interfaces.Providers.Level;
 using Logic.Interfaces.Services.Level;
 using Logic.Interfaces.Services.Level.Enemy;
 using UnityEngine;
@@ -17,8 +18,8 @@ namespace Logic.Services.Level.Survival.Enemy
             IGridSystem gridSystem,
             IEnemySpawnSettingsProvider enemySpawnSettingsProvider,
             IEnemyFactory factory,
-            IEnemyProvider enemyProvider)
-            : base(enemySpawnSettingsProvider, factory, enemyProvider)
+            IEnemyRegistry enemies)
+            : base(enemySpawnSettingsProvider, factory, enemies)
         {
             _gridSystem = gridSystem;
         }

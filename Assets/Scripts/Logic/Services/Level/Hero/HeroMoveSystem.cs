@@ -25,16 +25,9 @@ namespace Logic.Services.Level.Hero
 
         private void OnPlayerCreated(IHero hero)
         {
-            if (hero == null)
-            {
-                _updateDisposable?.Dispose();
-                    
-                return;
-            }
-            
+            _updateDisposable?.Dispose();
             _hero = hero;
-            
-            _updateDisposable = Observable.EveryUpdate().Subscribe(MoveUpdate);
+            _updateDisposable = hero == null ? null : Observable.EveryUpdate().Subscribe(MoveUpdate);
         }
 
         private void MoveUpdate(Unit _)

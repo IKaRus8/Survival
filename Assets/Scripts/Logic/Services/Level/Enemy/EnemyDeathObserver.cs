@@ -1,39 +1,29 @@
 using System;
 using Core.Events.Interfaces;
-using Cysharp.Threading.Tasks;
-using Logic.Interfaces.Providers.Level.Enemies;
+using Features.Enemies.Interfaces;
 using R3;
 
 namespace Logic.Services.Level.Enemy
 {
     public class EnemyDeathObserver : IDisposable
     {
-        private readonly IEnemyProvider _enemyProvider;
+        private readonly IEnemyRegistry _enemies;
         private readonly IEventBus _events;
         private readonly IDisposable _updateSubscription;
 
-        public EnemyDeathObserver(IEnemyProvider enemyProvider, IEventBus events)
+        public EnemyDeathObserver(IEnemyRegistry enemies, IEventBus events)
         {
-            _enemyProvider = enemyProvider;
+            _enemies = enemies;
             _events = events;
             _updateSubscription = Observable.EveryUpdate().Subscribe(UpdateState);
         }
 
         private void UpdateState(Unit _)
         {
-            foreach (var enemy in _enemyProvider.AliveEnemies)
+            foreach (var enemy in _enemies.GetPendingDeaths())
             {
-                if (enemy.IsDead || enemy.Health > 0)
-                {
-                    continue;
-                }
-
-                var position = enemy.Position;
-                enemy.Die().Forget();
-                if (enemy.IsDead)
-                {
+                if (_enemies.TryConfirmDeath(enemy, out var position))
                     _events.Publish(new EnemyDied(position));
-                }
             }
         }
 

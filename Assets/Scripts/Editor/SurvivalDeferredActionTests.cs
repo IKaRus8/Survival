@@ -13,6 +13,7 @@ using Data.Interfaces.Models.Attack;
 using Data.Models;
 using Data.Models.Attack;
 using Features.Battle.Services;
+using Features.Combat.Services;
 using Features.Levels.Data.Models;
 using Features.Levels.Interfaces;
 using Logic.Interfaces.Services.Player;
@@ -22,7 +23,6 @@ using Logic.Interfaces.Unity.Player;
 using Logic.Providers.Level;
 using Logic.Providers.Level.Enemies;
 using Logic.Services.Level;
-using Logic.Services.Level.Attack;
 using Logic.Services.Level.Enemy;
 using Logic.Unity.Orbs;
 using Logic.Unity.Player;
@@ -74,11 +74,11 @@ public sealed class SurvivalDeferredActionTests
     public IEnumerator EnemyPreparationCannotHitAcrossPauseAndDisposedObserverStopsUpdating()
     {
         using var state = new Attempt();
-        var enemies = new EnemyProvider();
+        using var enemies = new EnemyProvider();
         var enemy = new ControlledEnemy();
-        enemies.AddEnemy(enemy);
-        using var damage = new DamageSystem(state);
-        using var observer = new EnemyStatesObserver(enemies, state, damage, state.Lifetime, state.Run);
+        enemies.TryRegister(enemy);
+        var combat = new CombatService(state, enemies, state.Run);
+        using var observer = new EnemyStatesObserver(enemies, state, combat, state.Lifetime, state.Run);
 
         yield return Until(() => enemy.IsAttack, "начало первой подготовки");
         observer.Pause();
@@ -101,8 +101,8 @@ public sealed class SurvivalDeferredActionTests
         yield return Until(() => enemy.IsAttack, "подготовка перед Dispose");
         observer.Dispose();
         enemy.FinishPreparation();
-        state.HeroRx.Value = null;
-        state.HeroRx.Value = state.Hero;
+        state.SetHero(null);
+        state.SetHero(state.Hero);
         observer.Resume();
         var reads = enemy.PositionReadFrames.Count;
         yield return null;
@@ -117,11 +117,11 @@ public sealed class SurvivalDeferredActionTests
         foreach (var leave in new[] { true, false })
         {
             using var state = new Attempt();
-            var enemies = new EnemyProvider();
+            using var enemies = new EnemyProvider();
             var enemy = new ControlledEnemy();
-            enemies.AddEnemy(enemy);
-            using var damage = new DamageSystem(state);
-            using var observer = new EnemyStatesObserver(enemies, state, damage, state.Lifetime, state.Run);
+            enemies.TryRegister(enemy);
+            var combat = new CombatService(state, enemies, state.Run);
+            using var observer = new EnemyStatesObserver(enemies, state, combat, state.Lifetime, state.Run);
             yield return Until(() => enemy.IsAttack, "подготовка перед уходом или уничтожением цели");
 
             if (leave)
@@ -143,11 +143,13 @@ public sealed class SurvivalDeferredActionTests
         foreach (var boundary in new[] { "Resume", "Exit", "Victory", "Dispose", "Scene" })
         {
             using var state = new Attempt();
+            using var enemies = new EnemyProvider();
+            var combat = new CombatService(state, enemies, state.Run);
             state.Hero.TakeDamage(30f);
             var orbs = new OrbsProvider();
             var orb = new ControlledOrb();
             orbs.AddOrb(orb);
-            using var taker = new OrbTaker(orbs, state, state.Lifetime, state.Run);
+            using var taker = new OrbTaker(orbs, state, combat, state.Lifetime, state.Run);
             yield return Until(() => orb.IsTaken, "начало подбора сферы");
 
             taker.Pause();
@@ -211,27 +213,29 @@ public sealed class SurvivalDeferredActionTests
     private sealed class Attempt : IHeroHolder, ILevelRunSpecSource, IDisposable
     {
         private readonly EventBus _events = new();
+        private readonly ReactiveProperty<IHero> _hero = new();
         public readonly Lifetime Lifetime = new();
         public Hero Hero { get; }
         public BattleRun Run { get; }
-        public ReactiveProperty<IHero> HeroRx { get; } = new();
+        public ReadOnlyReactiveProperty<IHero> HeroRx => _hero;
 
         public Attempt()
         {
             Hero = new GameObject("Герой проверки отложенного действия").AddComponent<Hero>();
             Hero.Initialize(new HeroModel("test", 100f, 0f, "test"), new MeleeAttackModel("test", 10f, 1f, 5f));
-            HeroRx.Value = Hero;
+            SetHero(Hero);
             Run = new BattleRun(this, _events);
         }
 
         public LevelRunSpec TakeSpec() => new("test", 120);
-        public void HeroDie() => HeroRx.Value = null;
+        public void SetHero(IHero hero) => _hero.Value = hero;
+        public void HeroDie() => SetHero(null);
 
         public void Dispose()
         {
             Run.Dispose();
             Lifetime.Dispose();
-            HeroRx.Dispose();
+            _hero.Dispose();
             _events.Dispose();
             if (Hero != null)
                 Object.Destroy(Hero.gameObject);

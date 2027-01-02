@@ -29,6 +29,7 @@ namespace Logic.Unity.Enemy
         private EnemyAttackProcessView _attackProcessView;
         private Transform _transform;
         private TweenerCore<Quaternion,Quaternion,NoOptions> _currentRotationTween;
+        private int _life;
 
         public abstract string Id { get; }
         public float Health { get; private set; }
@@ -38,7 +39,7 @@ namespace Logic.Unity.Enemy
         public IEnemyModel Model { get; private set; }
 
         public IAttackModel EnemyAttackModel { get; private set; }
-        public bool Active => gameObject.activeSelf;
+        public bool Active => gameObject.activeInHierarchy;
         public Vector3 Position => _transform.position;
 
         protected virtual void Awake()
@@ -129,6 +130,7 @@ namespace Logic.Unity.Enemy
 
         public virtual void ReInitialize()
         {
+            _life++;
             CancelAttack();
             Health = Model.Health;
             IsDead = false;
@@ -139,6 +141,10 @@ namespace Logic.Unity.Enemy
 
         public virtual async UniTask Die()
         {
+            if (IsDead)
+                return;
+
+            var life = _life;
             var cancellationToken = destroyCancellationToken;
             Health = 0f;
             IsDead = true;
@@ -149,7 +155,8 @@ namespace Logic.Unity.Enemy
             await UniTask.Delay(1000, cancellationToken: cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             
-            gameObject.SetActive(false);
+            if (_life == life)
+                gameObject.SetActive(false);
         }
 
         public void CancelAttack()

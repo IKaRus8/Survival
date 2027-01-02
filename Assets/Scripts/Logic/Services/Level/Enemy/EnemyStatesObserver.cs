@@ -4,9 +4,9 @@ using Core.ResourceLoader.Interfaces;
 using Cysharp.Threading.Tasks;
 using Features.Battle.Data.Models;
 using Features.Battle.Interfaces;
+using Features.Combat.Interfaces;
 using Logic.Interfaces.Providers.Level.Enemies;
 using Logic.Interfaces.Services.Level;
-using Logic.Interfaces.Services.Level.Attack;
 using Logic.Interfaces.Services.Level.Enemy;
 using Logic.Interfaces.Services.Player;
 using Logic.Interfaces.Unity;
@@ -21,7 +21,7 @@ namespace Logic.Services.Level.Enemy
     public class EnemyStatesObserver : IEnemyStatesObserver, IPauseHandler, IDisposable
     {
         private readonly IEnemyProvider _enemyProvider;
-        protected readonly IDamageSystem _damageSystem;
+        private readonly ICombat _combat;
         private readonly IDisposable _playerDisposable;
         private readonly CancellationTokenSource _lifetime;
         private readonly CancellationToken _lifetimeToken;
@@ -37,12 +37,12 @@ namespace Logic.Services.Level.Enemy
         public EnemyStatesObserver(
             IEnemyProvider enemyProvider, 
             IHeroHolder heroHolder,
-            IDamageSystem damageSystem,
+            ICombat combat,
             ILifetime sceneLifetime,
             [InjectOptional] IBattleRun battleRun)
         {
             _enemyProvider = enemyProvider;
-            _damageSystem = damageSystem;
+            _combat = combat;
             _lifetime = CancellationTokenSource.CreateLinkedTokenSource(sceneLifetime.CancellationToken);
             _lifetimeToken = _lifetime.Token;
             _battleRun = battleRun;
@@ -136,7 +136,8 @@ namespace Logic.Services.Level.Enemy
         
         protected virtual async UniTask TryAttack(IEnemy enemy, IDamageable target)
         {
-            if (!CanUpdate || enemy.IsAttack || !IsAlive(target))
+            var activation = _enemyProvider.GetActivation(enemy);
+            if (!CanUpdate || activation == 0 || enemy.IsAttack || !IsAlive(target))
                 return;
 
             var attackWindow = _attackWindow;
@@ -149,17 +150,18 @@ namespace Logic.Services.Level.Enemy
                 return;
             }
 
-            if (!CanFinishAttack(enemy))
+            if (!CanFinishAttack(enemy, activation))
                 return;
 
             if (attackWindow == _attackWindow && CanUpdate && IsAlive(target))
-                _damageSystem.ToTarget(target).Do(enemy.EnemyAttackModel.Damage);
+                _combat.TryApplyDamage(enemy, activation, target, enemy.EnemyAttackModel.Damage);
 
-            if (CanFinishAttack(enemy))
+            if (CanFinishAttack(enemy, activation))
                 enemy.Attack().Forget();
         }
 
-        private bool CanFinishAttack(IEnemy enemy) => IsBattleActive && IsAlive(enemy) && enemy.Active;
+        private bool CanFinishAttack(IEnemy enemy, long activation) =>
+            IsBattleActive && _enemyProvider.GetActivation(enemy) == activation;
 
         /// <summary>Проверяет доступность участника, в том числе после уничтожения компонента Unity.</summary>
         protected static bool IsAlive(IDamageable entity) => entity != null &&

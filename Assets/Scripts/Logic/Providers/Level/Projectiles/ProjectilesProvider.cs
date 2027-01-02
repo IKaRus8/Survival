@@ -118,6 +118,7 @@ namespace Logic.Providers.Level.Projectiles
             }
             finally
             {
+                activation.MarkFinished();
                 pool.Controller.Despawn(activation.Instance);
             }
 
@@ -133,6 +134,11 @@ namespace Logic.Providers.Level.Projectiles
             }
 
             _disposed = true;
+            foreach (var activation in _active)
+            {
+                activation.MarkFinished();
+            }
+
             _active.Clear();
             var pool = _pool;
             _pool = null;
@@ -148,15 +154,20 @@ namespace Logic.Providers.Level.Projectiles
 
         private sealed class Activation : IProjectile
         {
+            private bool _finished;
+
             public Projectile Instance { get; }
             public float Damage => Instance.Damage;
             public Vector3 Position => Instance.Position;
             public string DestroyVfxId => Instance.DestroyVfxId;
+            public bool IsExpired => _finished || Instance.IsExpired;
 
             public Activation(Projectile instance)
             {
                 Instance = instance;
             }
+
+            public void MarkFinished() => _finished = true;
         }
 
         private sealed class PoolSession : IDisposable
